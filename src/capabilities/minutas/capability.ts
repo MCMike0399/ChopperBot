@@ -430,10 +430,16 @@ export class MinutasCapability implements Capability {
             ? await this.client.channels.fetch(row.channel_id).catch(() => null)
             : null;
          if (!voiceChannel || !voiceChannel.isSendable()) return;
-         if (result.empty) {
+         if (result.skipped === "empty") {
             await voiceChannel
                .send(
                   "Cerré la grabación: no capté audio ni comentarios del chat, así que no hay minuta que publicar.",
+               )
+               .catch(() => {});
+         } else if (result.skipped === "too_short") {
+            await voiceChannel
+               .send(
+                  "Cerré la grabación: fue demasiado corta para una minuta, así que no publiqué nada. El audio queda archivado.",
                )
                .catch(() => {});
          } else if (result.publishedUrl) {

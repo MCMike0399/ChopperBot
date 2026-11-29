@@ -124,8 +124,13 @@ const HALLUCINATION_RE = new RegExp(
       String.raw`^¡?suscr[ií]bete[.!]*$`,
       String.raw`gracias por ver (el|este) v[ií]deo`,
       String.raw`(nos vemos en el|hasta el) pr[oó]ximo v[ií]deo`,
+      // 2026-11-28 review: variants that reached recent drafts.
+      String.raw`^\*[^*]+\*$`, // *Risa*, *cantando*
+      String.raw`^[\p{P}\p{S}\s]+$`, // «.», «— — —»
+      String.raw`suscr[ií]bete al canal`,
+      String.raw`subt[ií]tulos en espa[ñn]ol de`,
    ].join("|"),
-   "i",
+   "iu",
 );
 
 export function isWhisperHallucination(text: string): boolean {
@@ -147,9 +152,16 @@ export function isDegenerateTranscript(
    segments: readonly TranscriptSegment[],
    audioSec: number,
 ): boolean {
-   if (audioSec < DEGENERATE_MIN_AUDIO_SEC || segments.length < 4) return false;
+   if (audioSec < DEGENERATE_MIN_AUDIO_SEC || segments.length === 0)
+      return false;
    const texts = segments.map((s) => s.text.trim().toLowerCase());
    const junk = texts.filter((t) => isWhisperHallucination(t)).length;
+   // Nothing but tags on real audio (2026-11-17: 43 s of a stage turn came
+   // back as two «[Portuguesa]» segments and was ledgered as silence; the
+   // same WAV with `-mc 0` gives the whole turn). Too few segments for the
+   // ratio rule below, which is for loops.
+   if (junk === texts.length) return true;
+   if (segments.length < 4) return false;
    const counts = new Map<string, number>();
    for (const t of texts) counts.set(t, (counts.get(t) ?? 0) + 1);
    const top = Math.max(...counts.values());
@@ -247,23 +259,30 @@ export function buildWhisperPrompt(
 ): string {
    const clean = [
       ...new Set(
-         names
-            .map((n) =>
-               n
-                  .replace(/[^\p{L}\p{N} _.'-]/gu, " ")
-                  .replace(/\s+/g, " ")
-                  .trim(),
-            )
-            .filter((n) => n.length >= 2 && !/^\d+$/.test(n)),
+         names.map(plainWords).filter((n) => n.length >= 2 && !/^\d+$/.test(n)),
       ),
    ];
    const parts = [WHISPER_VOCABULARY];
-   if (title?.trim()) parts.push(`Sesión: ${title.trim()}.`);
+   // Topic words only. Whisper echoed «⛓️‍💥 — 18 de noviembre de 2026» back as
+   // speech seven times on 2026-11-17, with wrong dates; the date adds nothing.
+   const topic = plainWords(
+      (title ?? "").replace(/\s*[—–-]\s*\d{1,2} de [\p{L}]+ de \d{4}\s*$/u, ""),
+   );
+   if (topic) parts.push(`Sesión: ${topic}.`);
    if (clean.length > 0) parts.push(`Participan: ${clean.join(", ")}.`);
    const prompt = parts.join(" ");
    return prompt.length > WHISPER_PROMPT_MAX_CHARS
       ? prompt.slice(0, WHISPER_PROMPT_MAX_CHARS).replace(/,[^,]*$/, ".")
       : prompt;
+}
+
+/** Letters and digits a speech model can use: «𝖘𝖆𝖓𝖉𝖎𝖆𝖝 ✨» → «sandiax». */
+export function plainWords(text: string): string {
+   return text
+      .normalize("NFKC")
+      .replace(/[^\p{L}\p{N} _.'-]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
 }
 
 function whisperPromptFor(dir: string): string {
@@ -367,8 +386,32 @@ export async function transcribeBatch(
          durationMs: s.durationMs,
       })),
    );
+   if (
+      isDegenerateTranscript(segments, audioSec) &&
+      entries.every((e) => e.segments.length === 0)
+   ) {
+      // Still nothing after the retry: say so in the draft rather than let a
+      // turn silently vanish. The writer is told not to invent its content.
+      entries[0]!.segments.push(
+         untranscribedMarker(slots[0]!.durationMs, audioSec),
+      );
+   }
    appendLedger(dir, entries);
    return entries;
+}
+
+/** Draft text for speech whisper could not transcribe (see minutes prompt). */
+const UNTRANSCRIBED_PREFIX = "[audio sin transcribir";
+
+function untranscribedMarker(
+   durationMs: number,
+   audioSec: number,
+): TranscriptSegment {
+   return {
+      startMs: 0,
+      endMs: durationMs,
+      text: `${UNTRANSCRIBED_PREFIX}, ~${Math.round(audioSec)} s]`,
+   };
 }
 
 // ── The live worker ───────────────────────────────────────────────────────────

@@ -14,6 +14,13 @@ Versionado semántico (`MAYOR.MENOR.PARCHE`):
 
 ---
 
+## 2.19.0 — 2026-11-28
+
+- **Las minutas vuelven a llegar rápido.** Durante unas dos semanas, la computadora que transcribe las reuniones rechazaba el trabajo y todo se hacía en la Raspberry, mucho más lenta: algunas minutas tardaron más de una hora en salir. Ya quedó arreglado, y si vuelve a pasar el equipo de configuración recibirá el aviso cada pocas horas, no solo una vez.
+- **Ya no se pierden intervenciones completas.** A veces la transcripción automática devolvía solo una etiqueta como «[música]» en lugar de lo que alguien dijo, y esa intervención desaparecía del acta. Ahora, cuando pasa, lo vuelvo a intentar de otra forma (en las pruebas recuperó todo lo que se había perdido) y, si aun así no sale, dejo constancia de que hubo audio sin transcribir en vez de borrarlo en silencio.
+- **Las pruebas cortas ya no publican minuta.** Si una grabación dura menos de dos minutos o casi no tiene conversación, la archivo sin publicar nada en el canal de minutas y aviso en el canal de voz.
+- **Actas más precisas.** Una tarea que se le encarga a una sola persona queda como compromiso suyo y no como acuerdo de todo el grupo; los nombres con letras decorativas se reconocen mejor; y si alguien de la comunidad sufrió acoso fuera del servidor, el acta lo menciona sin su nombre.
+
 ## 2.18.0 — 2026-11-19
 
 - **Los análisis de archivos ya siempre terminan en un veredicto.** A veces VirusTotal tardaba más de la cuenta y el mensaje se quedaba para siempre en «⏳ aún lo está analizando», aunque el análisis sí había terminado minutos después. Ahora, si el análisis no acaba a tiempo, vuelvo a preguntar solo, en segundo plano, y edito el mismo mensaje con el resultado real en cuanto lo tengo (✅ limpio, ⚠️ sospechoso o 🛑 malicioso). Si aun así no consigo confirmarlo, el mensaje ya no te miente: te avisa de que no lo pude confirmar y te deja el enlace para revisarlo tú.

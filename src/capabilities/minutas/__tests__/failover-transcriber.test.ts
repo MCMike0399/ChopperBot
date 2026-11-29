@@ -96,6 +96,42 @@ describe("automatic transcription fallback", () => {
       expect(t.status().remoteRetryAt).toBe(200);
    });
 
+   it("repeats the outage notice while the outage lasts, and resets after recovery", async () => {
+      // 2026-11-17→28: one notice, then two weeks of silent 429s.
+      const { remote, local } = engines();
+      remote.transcribe.mockRejectedValue(new Error("HTTP 429"));
+      const onTransition = vi.fn(async () => {});
+      let now = 0;
+      const t = new FailoverTranscriber(remote, local, {
+         now: () => now,
+         cooldownMs: 100,
+         realertMs: 1_000,
+         onTransition,
+      });
+      await t.transcribe("a", "a");
+      now = 500;
+      await t.transcribe("b", "b");
+      expect(onTransition.mock.calls).toEqual([["local_fallback"]]);
+      now = 1_000;
+      await t.transcribe("c", "c");
+      expect(onTransition.mock.calls).toEqual([
+         ["local_fallback"],
+         ["local_fallback"],
+      ]);
+      remote.transcribe.mockResolvedValue(remoteSegments);
+      now = 1_200;
+      await t.transcribe("d", "d");
+      remote.transcribe.mockRejectedValue(new Error("HTTP 429"));
+      now = 1_300;
+      await t.transcribe("e", "e");
+      expect(onTransition.mock.calls).toEqual([
+         ["local_fallback"],
+         ["local_fallback"],
+         ["remote"],
+         ["local_fallback"],
+      ]);
+   });
+
    it("serializes both engines, including calls queued before remote failure", async () => {
       const { remote, local } = engines();
       let rejectRemote!: (error: Error) => void;

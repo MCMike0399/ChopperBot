@@ -78,7 +78,7 @@ class FakeTranscriber implements Transcriber {
             {
                startMs: 0,
                endMs: 1500,
-               text: "propongo hacer el foro el sábado",
+               text: "propongo hacer el foro el sábado, con una mesa de lectura, una comida colectiva y un cierre con música para quien quiera quedarse",
             },
          ];
       return [];
@@ -162,7 +162,7 @@ function sessionRow(over: Partial<MinutasSessionRow> = {}): MinutasSessionRow {
       started_by: "u1",
       started_by_tag: "ana#0001",
       started_at: T0,
-      ended_at: T0 + 60_000,
+      ended_at: T0 + 5 * 60_000,
       status: "processing",
       transcribe_after: null,
       end_reason: "/chopperbot-leave",
@@ -227,7 +227,8 @@ async function fabricateSessionDir(
             t: T0 + 12_000,
             userId: "u3",
             author: "Carla",
-            content: "yo apoyo lo del foro",
+            content:
+               "yo apoyo lo del foro, y propongo que lo hagamos en la biblioteca del barrio con una mesa de libros, café para todes y una ronda de lectura al final",
          }) + "\n",
       );
    }
@@ -296,7 +297,7 @@ describe.skipIf(!hasFfmpeg)("minutas finalize pipeline", () => {
       const result = await finalizeSession(deps, SESSION_ID);
 
       // Result + DB lifecycle.
-      expect(result.empty).toBe(false);
+      expect(result.skipped).toBeNull();
       expect(result.publishedUrl).toBe(
          "https://discord.com/channels/g/c/msg-1",
       );
@@ -481,7 +482,7 @@ describe.skipIf(!hasFfmpeg)("minutas finalize pipeline", () => {
 
       const result = await finalizeSession(deps, SESSION_ID);
 
-      expect(result.empty).toBe(false);
+      expect(result.skipped).toBeNull();
       expect(sent).toHaveLength(1);
       // Only Beto's batch went through whisper at finalize time.
       const fake = deps.transcriber as FakeTranscriber;
@@ -502,7 +503,7 @@ describe.skipIf(!hasFfmpeg)("minutas finalize pipeline", () => {
 
       const result = await finalizeSession(deps, SESSION_ID);
 
-      expect(result.empty).toBe(true);
+      expect(result.skipped).toBe("empty");
       expect(result.publishedUrl).toBeNull();
       expect(sent).toHaveLength(0);
       const row = store.getSession(SESSION_ID)!;
@@ -515,6 +516,57 @@ describe.skipIf(!hasFfmpeg)("minutas finalize pipeline", () => {
       // The manifests still archive (an empty session is also a record).
       expect(storage.objects.has(`${row.minio_prefix}session.json`)).toBe(true);
    });
+
+   test.each([
+      ["a 46-second test call", 46_000],
+      ["a 5-minute call with almost nothing said", 5 * 60_000],
+   ])(
+      "too short to publish (%s): archived, no LLM call, no post",
+      async (_label, durationMs) => {
+         const { store, sessionsDir, storage, sent, finalizeSession, deps } =
+            harness;
+         store.createSession(sessionRow({ ended_at: T0 + durationMs }));
+         const dir = await fabricateSessionDir(sessionsDir, {
+            withAudio: true,
+            withChat: false,
+         });
+         // Ana only: the opening line, under the word floor.
+         await writeFile(
+            join(dir, "transcripts-live.jsonl"),
+            ["001-Ana", "002-Beto"]
+               .map((name, i) =>
+                  JSON.stringify({
+                     file: `audio/${name}.pcm`,
+                     userId: `u${i + 1}`,
+                     speaker: i ? "Beto" : "Ana",
+                     startedAtMs: i * 5_000,
+                     segments: i
+                        ? []
+                        : [
+                             {
+                                startMs: 0,
+                                endMs: 2000,
+                                text: "a ver, ¿ya graba?",
+                             },
+                          ],
+                  }),
+               )
+               .join("\n") + "\n",
+         );
+         const result = await finalizeSession(deps, SESSION_ID);
+
+         expect(result.skipped).toBe("too_short");
+         expect(result.publishedUrl).toBeNull();
+         expect(sent).toHaveLength(0);
+         const row = store.getSession(SESSION_ID)!;
+         expect(row.status).toBe("done");
+         expect(JSON.parse(row.stats_json!)).toMatchObject({
+            empty: false,
+            tooShort: true,
+         });
+         expect(storage.objects.has(`${row.minio_prefix}draft.md`)).toBe(true);
+      },
+   );
 
    test("storage disabled: minutes still publish; local dir kept as the only copy", async () => {
       const { store, sessionsDir, sent, finalizeSession, deps } = harness;
@@ -529,7 +581,7 @@ describe.skipIf(!hasFfmpeg)("minutas finalize pipeline", () => {
          SESSION_ID,
       );
 
-      expect(result.empty).toBe(false);
+      expect(result.skipped).toBeNull();
       expect(sent).toHaveLength(1);
       expect(existsSync(dir)).toBe(true);
       expect(

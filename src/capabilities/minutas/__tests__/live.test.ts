@@ -15,6 +15,7 @@ import {
    LiveTranscriber,
    appendLedger,
    isDegenerateTranscript,
+   isWhisperHallucination,
    mapBatchSegments,
    planBatches,
    readLedger,
@@ -115,6 +116,25 @@ describe("mapBatchSegments", () => {
       );
       expect(entries[0]!.segments).toEqual([]);
       expect(entries[1]!.segments).toEqual([]);
+   });
+
+   it("drops the variants found in November drafts, never a real sentence", () => {
+      for (const junk of [
+         "*Risa*",
+         "*cantando*",
+         ".",
+         "— — — — —",
+         "Suscríbete al canal",
+         "Subtítulos en español de la comunidad",
+      ])
+         expect(isWhisperHallucination(junk)).toBe(true);
+      for (const real of [
+         "Sí.",
+         "el canal de minutas ya quedó",
+         "¿Lo subimos en español o en inglés?",
+         "a ver, *ojo* con eso",
+      ])
+         expect(isWhisperHallucination(real)).toBe(false);
    });
 
    it("keeps real speech that straddles a join — goes to the burst it overlaps most", () => {
@@ -332,7 +352,26 @@ describe("isDegenerateTranscript (2026-10-13 «(Los Chacóns)» ×60)", () => {
    it("leaves short audio alone: «sí, sí, sí» can be genuine", () => {
       const yes = Array.from({ length: 5 }, (_, i) => seg("Sí.", i));
       expect(isDegenerateTranscript(yes, 8)).toBe(false);
-      expect(isDegenerateTranscript([seg("(risas)")], 120)).toBe(false);
+      expect(isDegenerateTranscript([seg("(risas)")], 8)).toBe(false);
+   });
+
+   it("flags real audio that came back as nothing but tags (2026-11-17 «[Portuguesa]» ×2 on 43 s)", () => {
+      expect(
+         isDegenerateTranscript(
+            [seg("[Portuguesa]", 0), seg("[Portuguesa]", 1)],
+            43,
+         ),
+      ).toBe(true);
+      expect(isDegenerateTranscript([seg("(risas)")], 120)).toBe(true);
+      // One real sentence among tags is a transcript, not a failure.
+      expect(
+         isDegenerateTranscript(
+            [seg("(risas)", 0), seg("Propongo el sábado.", 1)],
+            43,
+         ),
+      ).toBe(false);
+      // No segments at all is silence, not a loop.
+      expect(isDegenerateTranscript([], 120)).toBe(false);
    });
 });
 
@@ -403,6 +442,41 @@ describe.skipIf(!hasFfmpeg)("transcribeBatch repetition-loop retry", () => {
          JSON.parse(readFileSync(join(dir, ARTIFACTS.whisperDir, f), "utf8"));
       expect(raw("batch-288-Galaxy-degenerate.json")).toEqual({ run: 1 });
       expect(raw("batch-288-Galaxy.json")).toEqual({ run: 2 });
+   });
+
+   it("marks the gap when the retry still returns only tags, instead of ledgering silence", async () => {
+      writeFileSync(
+         join(dir, "audio/511-Lugek.pcm"),
+         Buffer.alloc(PCM_BYTES_PER_SECOND * 43),
+      );
+      const stuck: Transcriber = {
+         isAvailable: () => true,
+         transcribe: async (_wav, outBase) => {
+            await writeFile(`${outBase}.json`, "{}");
+            return [
+               { startMs: 0, endMs: 2000, text: "[Portuguesa]" },
+               { startMs: 30_000, endMs: 32_000, text: "[Portuguesa]" },
+            ];
+         },
+      };
+      const entries = await transcribeBatch(stuck, dir, {
+         name: "batch-511-Lugek",
+         speaker: "Lugek",
+         bursts: [
+            burst({
+               seq: 511,
+               file: "audio/511-Lugek.pcm",
+               startedAtMs: 0,
+               bytes: PCM_BYTES_PER_SECOND * 43,
+            }),
+         ],
+      });
+      expect(entries[0]!.segments.map((s) => s.text)).toEqual([
+         "[audio sin transcribir, ~43 s]",
+      ]);
+      expect(
+         readLedger(dir).get("audio/511-Lugek.pcm")!.segments[0]!.text,
+      ).toBe("[audio sin transcribir, ~43 s]");
    });
 
    it("a normal batch is transcribed exactly once", async () => {
@@ -491,6 +565,21 @@ describe("buildWhisperPrompt", () => {
       expect(p).toContain("Revolución Z (RevZ)");
       expect(p).toContain("Sesión: asamblea general.");
       expect(p).toContain("Participan: tlacuache, Ajolotx.");
+   });
+
+   it("leaves the date and decoration out of the session title (echoed as speech on 2026-11-17)", async () => {
+      const { buildWhisperPrompt } = await import("../live.js");
+      const p = buildWhisperPrompt(
+         "⛓️‍💥 Asamblea-Z ⛓️‍💥 — 17 de noviembre de 2026",
+         ["🌙✨𝖘𝖆𝖓𝖉𝖎𝖆𝖝✨🌙"],
+      );
+      expect(p).toContain("Sesión: Asamblea-Z.");
+      expect(p).not.toContain("noviembre");
+      expect(p).not.toContain("⛓");
+      expect(p).toContain("Participan: sandiax.");
+      expect(buildWhisperPrompt("— 3 de mayo de 2026", [])).not.toContain(
+         "Sesión:",
+      );
    });
 
    it("stays under the cap with a huge roster", async () => {

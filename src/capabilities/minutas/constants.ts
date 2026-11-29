@@ -52,6 +52,19 @@ export const LIVE_FLUSH_MAX_BURSTS = 8;
 /** Flush short finished contributions even when the speaker never speaks again. */
 export const LIVE_FLUSH_MAX_WAIT_MS = 120_000;
 export const BATCH_GAP_MS = 1000;
+/**
+ * A session shorter than this, or with fewer spoken + chat words than
+ * {@link MIN_PUBLISH_WORDS}, is archived without writing or publishing a
+ * minuta.
+ *
+ * Why (2026-11-28 review): four test recordings of 8–46 s (Nov 11, Nov 26 and
+ * two on Nov 28) each posted a full acta to the public minutes channel, saying
+ * in three sections that nothing happened. The shortest real working session
+ * seen was 4 min (Nov 26), and it still publishes.
+ */
+export const MIN_PUBLISH_DURATION_MS = 2 * 60_000;
+export const MIN_PUBLISH_WORDS = 25;
+
 /** Cap one whisper invocation's audio (finalize-time batches of a whole assembly). */
 export const MAX_BATCH_AUDIO_SEC = 600;
 /**

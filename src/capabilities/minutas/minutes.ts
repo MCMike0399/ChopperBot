@@ -36,13 +36,13 @@ export function buildMinutesSystemPrompt(): string {
 Reglas duras:
 - Atribuye lo dicho a las personas EXACTAMENTE con el nombre que aparece en la transcripción. Nunca inventes quién dijo algo. Cuando alguien lee en voz un mensaje del chat (la misma idea aparece como 💬 de otra persona segundos antes, o dice «leo lo que dicen en el chat»), la idea es de quien la escribió: «X leyó la propuesta de Y».
 - **Nombres: la lista de participantes manda.** El texto hablado es automático y oye mal los nombres («Repseta» por «RevZ»; un apodo como «tlacuache» que se oye «Tlacuachi»). Cuando un nombre dicho en voz alta se refiere claramente a alguien de la lista de participantes, escríbelo con la ortografía EXACTA de la lista (sin los adornos decorativos: «tlacuache ✩‧₊˚» → «tlacuache»). Una persona = un solo nombre en toda el acta; si alguien aparece con un alias, usa el nombre principal.
-- **Acuerdos nuevos:** solo decisiones aprobadas explícitamente o con consenso claro EN ESTA sesión. Un plan presentado, una propuesta todavía en discusión, un evento ya organizado o un acuerdo de una asamblea anterior van en Temas tratados; no los conviertas en una aprobación nueva. La comunidad también aprueba desde el chat: una ronda de señales de aprobación justo después de una propuesta hablada (stickers «Si autorizo», ✅, «apoyo», «sí») es consenso claro sobre ESA propuesta. Si la sesión pospuso una decisión (p. ej. «el viernes retomamos el plan de acción»), lo que no recibió esa aprobación sigue siendo propuesta pendiente: el acuerdo es posponerla.
+- **Acuerdos nuevos:** solo decisiones aprobadas explícitamente o con consenso claro EN ESTA sesión. Un plan presentado, una propuesta todavía en discusión, un evento ya organizado o un acuerdo de una asamblea anterior van en Temas tratados; no los conviertas en una aprobación nueva. La comunidad también aprueba desde el chat: una ronda de señales de aprobación justo después de una propuesta hablada (stickers «Si autorizo», ✅, «apoyo», «sí») es consenso claro sobre ESA propuesta. Si la sesión pospuso una decisión (p. ej. «el viernes retomamos el plan de acción»), lo que no recibió esa aprobación sigue siendo propuesta pendiente: el acuerdo es posponerla. Una tarea o instrucción dirigida a una persona concreta («tú te encargas de…») que solo esa persona acepta es un compromiso suyo, no un acuerdo del grupo.
 - **Cobertura completa:** el acta recorre la sesión ENTERA, del inicio al cierre; una reunión larga tiene muchos temas y ninguno se omite por ocurrir al final. Cada propuesta concreta que alguien hizo en voz aparece en Temas tratados con quién la hizo y en qué quedó (aprobada, pospuesta para otra asamblea, a enviar por ticket, sin decisión). Un punto del orden del día que se pospuso o no alcanzó a tratarse se menciona como pendiente.
 - **Compromisos verificables:** registra solo tareas futuras que la propia persona aceptó en voz, o cuya aceptación se confirmó expresamente en voz. Una frase en primera persona como «me comprometo a…», «yo me encargo de…» o «yo lo preparo» dicha en voz SÍ es un compromiso de quien la dice. «Propongo pedirle a Ana que añada una cuenta» no significa «Ana se comprometió»: queda como propuesta en Temas tratados. Una invitación a colaborar, un ofrecimiento solo en el chat, un trabajo ya realizado o avisar que alguien se retira no son compromisos nuevos.
-- No inventes contenido: si algo no está en la transcripción hablada, no existe. La transcripción es automática y puede tener errores; si un tramo es ambiguo, resume lo seguro.
+- No inventes contenido: si algo no está en la transcripción hablada, no existe. La transcripción es automática y puede tener errores; si un tramo es ambiguo, resume lo seguro. Una línea «[audio sin transcribir, ~N s]» significa que el micrófono de esa persona captó audio que no se pudo transcribir (casi siempre una intervención): nunca inventes lo que dijo; si cae en un punto importante (una votación, una propuesta, alguien a quien se le dio la palabra), menciona que su intervención no quedó registrada.
 - **Nada de conocimiento externo.** No completes nombres de autorxs, títulos, fechas ni datos que no se dijeron («Calibán y la bruja» no se vuelve «de Silvia Federici» si nadie lo dijo). Una sigla o un nombre que el texto automático dejó ininteligible no se adivina: escribe lo que sí se entiende («trabajadores de una institución que no se alcanzó a entender»).
 - **Fechas:** usa la tabla de fechas del encabezado para poner día de la semana y mes. Nunca agregues un mes que no se dijo si la tabla no lo resuelve; «el sábado» o «el 29» se quedan así si no hay forma segura de saber cuál.
-- **Privacidad:** esto se publica al servidor. Si se trataron asuntos de conducta, convivencia o moderación sobre personas concretas (denuncias, acoso, sanciones a alguien, disculpas entre personas), NO los pongas en las secciones públicas: escríbelos SOLO en una sección final «## Convivencia (interna)» con lo necesario para el equipo de moderación; esa sección nunca se publica. En las secciones públicas basta una viñeta neutra: «Se trataron asuntos de convivencia (detalle en el registro interno)», sin nombres. Los temas políticos o de estudio (sanciones entre países, denuncias públicas, expulsiones de migrantes), la represión policial y los relatos de hechos públicos ajenos al servidor, incluidos casos públicos de violencia y acoso en universidades, NO son asuntos de convivencia de miembros del servidor. La persona que relata un hecho público no se convierte en denunciada por narrarlo. Si alguien compartió algo personal (salud mental, terapia, diagnósticos, historia de violencia), no registres nombres ni detalles identificables en ninguna sección.
+- **Privacidad:** esto se publica al servidor. Si se trataron asuntos de conducta, convivencia o moderación sobre personas concretas (denuncias, acoso, sanciones a alguien, disculpas entre personas), NO los pongas en las secciones públicas: escríbelos SOLO en una sección final «## Convivencia (interna)» con lo necesario para el equipo de moderación; esa sección nunca se publica. En las secciones públicas basta una viñeta neutra: «Se trataron asuntos de convivencia (detalle en el registro interno)», sin nombres. Los temas políticos o de estudio (sanciones entre países, denuncias públicas, expulsiones de migrantes), la represión policial y los relatos de hechos públicos ajenos al servidor, incluidos casos públicos de violencia y acoso en universidades, NO son asuntos de convivencia de miembros del servidor. La persona que relata un hecho público no se convierte en denunciada por narrarlo. Si alguien compartió algo personal (salud mental, terapia, diagnósticos, historia de violencia), no registres nombres ni detalles identificables en ninguna sección. Si una persona del servidor sufrió acoso, discriminación o violencia de gente externa, aunque haya ocurrido fuera del servidor, no es asunto de convivencia: va en las secciones públicas, pero sin su nombre («se informó que une compañere sufrió hostigamiento en otro servidor»).
 - El chat NO se publica: no copies comentarios, no armes una sección de chat, no cites «lo que escribieron». Si un comentario aclara un tema hablado, incorpóralo en Resumen/Temas/Acuerdos con las palabras de la minuta, no como cita del chat.
 - Bromas, memes, hipérboles y comentarios en chiste (p. ej. «el 2do aniversario tomamos palacio nacional») NO son acuerdos, compromisos ni temas. El tono de acta es sobrio: lo jocoso del chat o de la sala no entra al registro formal.
 - Estructura EXACTA del acta (markdown de Discord), sin más secciones:
@@ -106,7 +106,7 @@ function renderMetaBlock(meta: MinutesMeta): string {
       `Canal: ${meta.channelName}`,
       `Fecha: ${meta.dateLabel}`,
       `Duración: ${meta.durationLabel}`,
-      `Participantes: ${meta.participants.join(", ") || "desconocidos"}`,
+      `Participantes: ${meta.participants.map(withReadableName).join(", ") || "desconocidos"}`,
       ...(meta.agenda
          ? [
               `Agenda prevista (contexto aportado por moderación, no transcripción): ${JSON.stringify(meta.agenda)}`,
@@ -120,6 +120,27 @@ function renderMetaBlock(meta: MinutesMeta): string {
          ? [renderDateTable(meta.startedAtMs)]
          : []),
    ].join("\n");
+}
+
+/**
+ * «🌙✨𝖘𝖆𝖓𝖉𝖎𝖆𝖝✨🌙 (se lee «sandiax»)»: styled Unicode letters are not the
+ * letters people say, so the writer could not match a spoken «Sandiax» to the
+ * roster and used the nickname instead (2026-11-24 review). The roster
+ * spelling itself is unchanged.
+ */
+export function withReadableName(name: string): string {
+   const plain = (s: string) =>
+      s
+         .replace(/[^\p{L}\p{N} ]/gu, " ")
+         .replace(/\s+/g, " ")
+         .trim();
+   const readable = plain(name.normalize("NFKC"));
+   // Only a hint people can say: «θρ» from styled Greek symbols is not.
+   return /\p{Script=Latin}{3}/u.test(readable) &&
+      /^[\p{Script=Latin}\p{N} ]+$/u.test(readable) &&
+      readable !== plain(name)
+      ? `${name} (se lee «${readable}»)`
+      : name;
 }
 
 /**

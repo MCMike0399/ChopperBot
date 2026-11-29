@@ -7,6 +7,7 @@ import {
    renderMinutesPost,
    splitTranscriptIntoBlocks,
    stripMinutesChatSection,
+   withReadableName,
    type MinutesMeta,
 } from "../minutes.js";
 import { SPANISH_VOICE_RULES } from "../../../lang/voice.js";
@@ -137,5 +138,35 @@ describe("renderMinutesPost", () => {
       expect(post).toContain("47 min");
       expect(post).toContain("Ana, Beto");
       expect(post.trimEnd().endsWith("Cuerpo.")).toBe(true);
+   });
+});
+
+describe("2026-11-28 review rules", () => {
+   test("styled Unicode names get a readable form; plain and emoji-only names do not", () => {
+      expect(withReadableName("🌙✨𝖘𝖆𝖓𝖉𝖎𝖆𝖝✨🌙")).toBe(
+         "🌙✨𝖘𝖆𝖓𝖉𝖎𝖆𝖝✨🌙 (se lee «sandiax»)",
+      );
+      expect(withReadableName("Cana  (futuro ssj)")).toBe("Cana  (futuro ssj)");
+      expect(withReadableName("Ла калабаза")).toBe("Ла калабаза");
+      expect(withReadableName("tlacuache ✩‧₊˚")).toBe("tlacuache ✩‧₊˚");
+      expect(withReadableName("ೀ܀⊹˙┆✽ 𝜗𝜚┆˙⊹܀ೀ☆")).toBe("ೀ܀⊹˙┆✽ 𝜗𝜚┆˙⊹܀ೀ☆");
+      expect(withReadableName("ЅσуКαяєηѴιятυαℓ")).toBe("ЅσуКαяєηѴιятυαℓ");
+      const prompt = buildMinutesUserPrompt("[00:00] Ana: hola", {
+         ...META,
+         participants: ["Ana", "𝖘𝖆𝖓𝖉𝖎𝖆𝖝"],
+      });
+      expect(prompt).toContain(
+         "Participantes: Ana, 𝖘𝖆𝖓𝖉𝖎𝖆𝖝 (se lee «sandiax»)",
+      );
+   });
+
+   test("the writer is told about untranscribed audio, one-person tasks and harassment privacy", () => {
+      const p = buildMinutesSystemPrompt();
+      expect(p).toContain("«[audio sin transcribir, ~N s]»");
+      expect(p).toContain("nunca inventes lo que dijo");
+      expect(p).toContain("es un compromiso suyo, no un acuerdo del grupo");
+      expect(p).toContain(
+         "aunque haya ocurrido fuera del servidor, no es asunto de convivencia",
+      );
    });
 });

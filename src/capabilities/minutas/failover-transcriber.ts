@@ -3,6 +3,8 @@ import type { Transcriber, TranscriptSegment } from "./transcriber.js";
 
 interface FailoverOptions {
    cooldownMs?: number;
+   /** Repeat the outage notice while it lasts (default 6 h). */
+   realertMs?: number;
    now?: () => number;
    onTransition?: (backend: "local_fallback" | "remote") => Promise<void>;
 }
@@ -12,6 +14,7 @@ interface FailoverOptions {
 export class FailoverTranscriber implements Transcriber {
    private queue: Promise<unknown> = Promise.resolve();
    private retryAt: number | null = null;
+   private lastOutageNoticeAt: number | null = null;
 
    constructor(
       private readonly remote: Transcriber,
@@ -60,12 +63,18 @@ export class FailoverTranscriber implements Transcriber {
             );
             if (this.retryAt !== null) {
                this.retryAt = null;
+               this.lastOutageNoticeAt = null;
                log.info("minutas.transcription_remote_recovered");
                void this.notify("remote");
             }
             return segments;
          } catch (err) {
-            const firstFailure = this.retryAt === null;
+            // One notice per outage hid a two-week refusal (2026-11-17→28):
+            // repeat it while the outage lasts so someone fixes the worker.
+            const notify =
+               this.lastOutageNoticeAt === null ||
+               now() - this.lastOutageNoticeAt >=
+                  (this.options.realertMs ?? 6 * 60 * 60_000);
             this.retryAt = now() + (this.options.cooldownMs ?? 5 * 60_000);
             log.warn(
                {
@@ -75,7 +84,10 @@ export class FailoverTranscriber implements Transcriber {
                },
                "minutas.transcription_local_fallback",
             );
-            if (firstFailure) void this.notify("local_fallback");
+            if (notify) {
+               this.lastOutageNoticeAt = now();
+               void this.notify("local_fallback");
+            }
             if (!this.local.isAvailable())
                throw new Error(
                   "Remote transcription failed and local whisper is unavailable",

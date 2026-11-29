@@ -8,6 +8,8 @@ import type { ObjectStorage } from "../../storage/object-storage.js";
 import {
    ARTIFACTS,
    MIN_BURST_BYTES,
+   MIN_PUBLISH_DURATION_MS,
+   MIN_PUBLISH_WORDS,
    MODERATION_MINUTES_CHANNEL_ID,
 } from "./constants.js";
 import {
@@ -46,7 +48,8 @@ export interface FinalizeDeps {
 
 export interface FinalizeResult {
    sessionId: string;
-   empty: boolean;
+   /** Why no minuta was written: nothing captured, or a too-short test. */
+   skipped: "empty" | "too_short" | null;
    publishedUrl: string | null;
    minioPrefix: string | null;
 }
@@ -57,6 +60,21 @@ interface ChatLine {
    content: string;
    messageId?: string;
    poll?: { question: string; answers: string[] };
+}
+
+/** Whether a session gets no minuta (see {@link MIN_PUBLISH_DURATION_MS}). */
+export function skipReason(
+   timeline: readonly { text: string }[],
+   durationMs: number,
+): FinalizeResult["skipped"] {
+   if (timeline.length === 0) return "empty";
+   const words = timeline.reduce(
+      (n, e) => n + (e.text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0),
+      0,
+   );
+   return durationMs < MIN_PUBLISH_DURATION_MS || words < MIN_PUBLISH_WORDS
+      ? "too_short"
+      : null;
 }
 
 /**
@@ -104,8 +122,9 @@ export async function finalizeSession(
       durationMs,
    };
 
-   // ── 3. Empty session → no minutes, nothing published ──────────────────────
-   if (timeline.length === 0) {
+   // ── 3. Empty or too-short session → archived, nothing published ──────────
+   const skipped = skipReason(timeline, durationMs);
+   if (skipped) {
       const prefix = minioPrefixFor(row);
       const uploaded = await uploadAll(deps, dir, row, prefix);
       if (uploaded) {
@@ -115,15 +134,21 @@ export async function finalizeSession(
          status: "done",
          stats_json: JSON.stringify({
             ...stats,
-            empty: true,
+            empty: skipped === "empty",
+            ...(skipped === "too_short" ? { tooShort: true } : {}),
             minioUploaded: uploaded,
          }),
          minio_prefix: prefix,
       });
-      log.info({ sessionId }, "minutas.finalized_empty");
+      log.info(
+         { sessionId, skipped, durationMs },
+         skipped === "empty"
+            ? "minutas.finalized_empty"
+            : "minutas.finalized_too_short",
+      );
       return {
          sessionId,
-         empty: true,
+         skipped,
          publishedUrl: null,
          minioPrefix: prefix,
       };
@@ -212,7 +237,7 @@ export async function finalizeSession(
       { sessionId, publishedUrl, minioPrefix: prefix, stats },
       "minutas.finalized",
    );
-   return { sessionId, empty: false, publishedUrl, minioPrefix: prefix };
+   return { sessionId, skipped: null, publishedUrl, minioPrefix: prefix };
 }
 
 // ── Internals ───────────────────────────────────────────────────────────────
