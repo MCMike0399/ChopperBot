@@ -29,13 +29,21 @@ export interface Transcriber {
     * Transcribe a 16 kHz mono WAV; rejects on engine failure. `prompt` is
     * whisper's initial prompt — vocabulary and names to spell right.
     * `noContext` stops whisper conditioning on its own previous text
-    * (`-mc 0`), the retry for a repetition loop.
+    * (`-mc 0`), the retry for a repetition loop. `admissionWaitMs` is for
+    * remote engines only: how long to wait out a capacity refusal before
+    * failing (local engines ignore it).
     */
    transcribe(
       wavPath: string,
       outBase: string,
-      opts?: { prompt?: string; noContext?: boolean },
+      opts?: TranscribeOptions,
    ): Promise<TranscriptSegment[]>;
+}
+
+export interface TranscribeOptions {
+   prompt?: string;
+   noContext?: boolean;
+   admissionWaitMs?: number;
 }
 
 interface WhisperCliOptions {
@@ -68,7 +76,7 @@ export class WhisperCliTranscriber implements Transcriber {
    transcribe(
       wavPath: string,
       outBase: string,
-      opts?: { prompt?: string; noContext?: boolean },
+      opts?: TranscribeOptions,
    ): Promise<TranscriptSegment[]> {
       const run = this.queue.then(() =>
          this.transcribeNow(wavPath, outBase, opts),
@@ -94,7 +102,7 @@ export class WhisperCliTranscriber implements Transcriber {
    private async transcribeNow(
       wavPath: string,
       outBase: string,
-      opts?: { prompt?: string; noContext?: boolean },
+      opts?: TranscribeOptions,
    ): Promise<TranscriptSegment[]> {
       const prompt = opts?.prompt;
       const started = Date.now();

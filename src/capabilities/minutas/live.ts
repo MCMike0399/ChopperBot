@@ -129,6 +129,10 @@ const HALLUCINATION_RE = new RegExp(
       String.raw`^[\p{P}\p{S}\s]+$`, // «.», «— — —»
       String.raw`suscr[ií]bete al canal`,
       String.raw`subt[ií]tulos en espa[ñn]ol de`,
+      // 2026-12-04 review: what the `-mc 0` retry returns on music/near
+      // silence (replayed on two archived loop batches; 9 lines on Dec 1).
+      // Whole segment only, so «la serie de la vida» in a sentence stays.
+      String.raw`^y? ?de la (vida|c[áa]mara|serie)\.?$`,
    ].join("|"),
    "iu",
 );
@@ -136,6 +140,50 @@ const HALLUCINATION_RE = new RegExp(
 export function isWhisperHallucination(text: string): boolean {
    return HALLUCINATION_RE.test(text.trim());
 }
+
+/**
+ * Whisper can loop inside ONE segment: «no, no, no, …» ×100, «a ver a ver …»,
+ * a whole sentence ×5 (2026-11-28, 2026-12-01). The segment-count loop check
+ * can't see that. A unit of 1–12 words said six or more times in a row is
+ * cut to three repetitions (one for units of three words or more) plus «…».
+ * Six, not four: replayed over 6,438 archived segments, four also cut
+ * emphatic speech where the last «no» carried meaning («no, no, no tengo»).
+ */
+export function collapseRepeats(text: string): string {
+   const words = text.trim().split(/\s+/);
+   let changed = false;
+   const key = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
+   const keys = words.map(key);
+   const out: string[] = [];
+   let i = 0;
+   scan: while (i < words.length) {
+      for (let n = 1; n <= 12 && i + n * MIN_REPEATS <= words.length; n++) {
+         if (keys.slice(i, i + n).some((k) => k === "")) continue;
+         let reps = 1;
+         while (
+            i + (reps + 1) * n <= words.length &&
+            keys
+               .slice(i + reps * n, i + (reps + 1) * n)
+               .every((k, j) => k === keys[i + j])
+         )
+            reps++;
+         if (reps < MIN_REPEATS) continue;
+         changed = true;
+         const kept = words.slice(i, i + n * (n <= 2 ? 3 : 1));
+         kept[kept.length - 1] = kept[kept.length - 1]!.replace(
+            /[\p{P}]+$/u,
+            "",
+         );
+         out.push(...kept.slice(0, -1), `${kept[kept.length - 1]}…`);
+         i += reps * n;
+         continue scan;
+      }
+      out.push(words[i]!);
+      i++;
+   }
+   return changed ? out.join(" ") : text;
+}
+const MIN_REPEATS = 6;
 
 /**
  * Whisper stuck in a repetition loop: on real audio, most segments are stock
@@ -169,6 +217,28 @@ export function isDegenerateTranscript(
 }
 
 /**
+ * A loop on a short batch: one sentence of three or more words filling at
+ * least four segments and three quarters of them. Below
+ * DEGENERATE_MIN_AUDIO_SEC a run of «sí» can be genuine; a repeated sentence
+ * can't. 2026-11-28: «Y de la que se están en el sector.» ×9 in 20 s of
+ * background audio, «A ver, ¿cuál es el tipo?» ×6 in 13 s on replay.
+ */
+export function isShortLoop(segments: readonly TranscriptSegment[]): boolean {
+   if (segments.length < 4) return false;
+   const counts = new Map<string, number>();
+   for (const s of segments) {
+      const t = s.text.trim().toLowerCase();
+      counts.set(t, (counts.get(t) ?? 0) + 1);
+   }
+   const [line, top] = [...counts].reduce((a, b) => (b[1] > a[1] ? b : a));
+   return (
+      top >= 4 &&
+      top / segments.length >= 0.75 &&
+      line.split(/\s+/).filter(Boolean).length >= 3
+   );
+}
+
+/**
  * Map whisper segments from a concatenated file back onto the bursts that
  * composed it. EVERY burst gets a ledger entry, segments or not — a silent
  * burst must still be marked done, or finalize would re-transcribe it forever.
@@ -199,8 +269,9 @@ export function mapBatchSegments(
       segments: [] as TranscriptSegment[],
    }));
    if (slots.length === 0) return entries;
-   for (const seg of segments) {
-      if (isWhisperHallucination(seg.text)) continue;
+   for (const raw of segments) {
+      if (isWhisperHallucination(raw.text)) continue;
+      const seg = { ...raw, text: collapseRepeats(raw.text) };
       let best = -1;
       let bestOverlap = 0;
       for (let i = 0; i < slots.length; i++) {
@@ -355,7 +426,7 @@ export async function transcribeBatch(
    const prompt = whisperPromptFor(dir);
    let segments = await transcriber.transcribe(wavPath, outBase, { prompt });
    const audioSec = slots.reduce((s, x) => s + x.durationMs, 0) / 1000;
-   if (isDegenerateTranscript(segments, audioSec)) {
+   if (isDegenerateTranscript(segments, audioSec) || isShortLoop(segments)) {
       // Keep the looping raw beside the retry: it is the evidence.
       await rename(`${outBase}.json`, `${outBase}-degenerate.json`).catch(
          () => {},
@@ -372,7 +443,9 @@ export async function transcribeBatch(
             segments: segments.length,
             sample: segments[0]?.text,
             retriedSegments: retried.length,
-            stillDegenerate: isDegenerateTranscript(retried, audioSec),
+            stillDegenerate:
+               isDegenerateTranscript(retried, audioSec) ||
+               isShortLoop(retried),
          },
          "minutas.whisper_degenerate_retried",
       );

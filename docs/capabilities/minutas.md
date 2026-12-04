@@ -144,9 +144,19 @@ directory cannot lose a recording. The worker source/configuration is owned by
 the kernel/private cluster deployment; this release changes the bot client only.
 
 `FailoverTranscriber` owns one queue across both engines. Each batch prefers
-DiveMac. Transport errors and HTTP 429/502/503/504 get at most two attempts,
+DiveMac. Transport errors and HTTP 502/503/504 get at most two attempts,
 one second apart; connection establishment is limited to five seconds per
-attempt. The whole remote job (including upload and response body) has a deadline
+attempt. HTTP 429 is the worker's **admission refusal** (busy slot, or its
+headroom file says no: `CPU saturated` >98 % in one `top` sample, memory,
+disk, thermal, `protected service unhealthy`, stale telemetry; the cluster
+monitor rewrites that file about every 20 s, see `burbuja-kernel`
+`tools/cluster/monitor.py`). Since v2.19.1 a refusal waits the worker's
+`Retry-After` (15 s; clamped to 30 s) and asks again, within a 45 s admission
+budget that is added to the job deadline. After each refusal the client reads
+`GET /workloads/v1/status` and names the reason (`busy`, the headroom reason,
+`cleared` when it was already gone, `status unavailable`); it is logged in
+`minutas.transcription_remote_admission_wait` and
+`minutas.transcription_local_fallback` (`reason`). The whole remote job (including upload and response body) has a deadline
 of twice the WAV duration plus 30 seconds, with a 60-second floor and a three-hour
 ceiling. Thus a connected but stalled worker cannot hold the queue indefinitely.
 Other HTTP failures, missing/invalid credentials, truncated/malformed output and
@@ -160,18 +170,25 @@ is only one bot transcription call in progress, so queued speakers cannot spawn
 parallel Pi processes. This is intentionally slower emergency compute. The
 standalone local-only mode keeps its existing live/idle thread settings.
 
-After a failure, later batches use Pi compute for five minutes. The next batch
-after that cooldown probes DiveMac by doing real work: success restores remote
-compute; failure renews the cooldown. No idle polling or restart is required.
-The config channel gets one outage notice and one successful-recovery notice,
-with no repeated outage notices during failed probes; alert delivery does not
-block transcription. Logs are `minutas.transcription_local_fallback` and
+After a failure, later batches use Pi compute for five minutes; after a
+refusal that outlasted the admission budget, for one minute. The next batch
+after that cooldown probes DiveMac by doing real work; a probe asks once,
+without the admission wait, because the Pi is already doing the work. Success
+restores remote compute; failure renews the cooldown. No idle polling or
+restart is required. The config channel gets an outage notice at once for a
+real failure, but for refusals only once they have lasted 10 minutes (the
+notice then quotes the worker's reason). A recovery notice follows only an
+outage that was announced. Alert delivery does not block transcription. Logs are `minutas.transcription_local_fallback` and
 `minutas.transcription_remote_recovered`. `config_minutas action:status` adds
 `transcription.{backend,localAvailable,remoteRetryAt}` (epoch milliseconds).
 This is process-local selection state, reset on restart; remote mode is not a
 health claim before the first successful batch. Since v2.19.0 the outage
 notice repeats every six hours while DiveMac keeps failing (2026-11-17→28 the
 single notice was the only signal for 93 refused batches).
+
+The worker itself (`Burbuja.Worker` in `burbuja-kernel`, deployed on DiveMac)
+is outside this repository. The cause of each refusal lives there: fix a
+recurring headroom reason in DiveMac's monitor/`node.json`, not in the bot.
 
 Only a validated completed result reaches the Pi ledger. A lost response may
 repeat remote compute, but cannot append an extra batch entry. If local whisper
@@ -210,3 +227,13 @@ Reviewed the nine sessions of Nov 15–28 from the journal, SQLite and the MinIO
 Not changed, on evidence: model and writer effort (`high` did well; errors traced to transcription or one-off variance); commitment rules (the missed first-person tasks were garbled speech, and loosening them risks the October overcommitment). Open: spoken nicknames that are not Discord names («Carla» for a member on Nov 22) still need a per-guild nickname list, which needs an owner decision; `BATCH_GAP_MS` (1 s of padding per burst, ~22 % of whisper audio on Nov 22's 2,648 short bursts) needs an audio A/B before it is shortened.
 
 Proof: 1,815 tests, format, typecheck and build green. Four deliberate DeepSeek replays (Nov 17 with the gap marker inserted, Nov 22; each before/after the harassment-wording fix): the summary rule became Kenobi's commitment, the Nov 22 Taiga deferral was kept in one run, the harassed member stayed unnamed and no spurious internal section appeared in the final wording. Neither Nov 17 replay mentioned the gap marker; the retry, not the marker, is what recovers speech. Reviews, replays and the WAV checks are private at `~/ChopperBot-private-assets/minutas-review-20261128/`.
+
+## 2026-12-04 review (v2.19.1)
+
+Reviewed the four sessions after the v2.19.0 review (Nov 28 20:12, and Dec 1 18:12, 20:07 and 22:14) from the journal, SQLite and MinIO. Two subagent audits read each draft and acta line by line; disputed points were re-read in the drafts. Earlier sessions (Nov 22–28) were covered by the 2026-11-28 review.
+
+- **Speed:** Dec 1 had 16 refusals (`HTTP 429`) and 10 recoveries over three meetings. The Pi ran 29, 22 and 18 whisper jobs (live and finalize; the meetings had 45, 55 and 92 live batches), with a backlog of up to 5.4 min; disconnect→post took 6.7 / 4.3 / 1.3 min. Cause on the bot side: a refusal was asked again after 1 s (the headroom answer is fixed for ~20 s), then five whole minutes went to the Pi's two threads (one 122 s batch took 153 s there; DiveMac takes ~3 s). Each blip also sent an outage + recovery pair to the config channel. The reasons were not recorded, so DiveMac CPU and other causes were indistinguishable. Fixed as described above; the cause of each refusal is now logged.
+- **Quality:** faithful overall (2 good, 1 acceptable-to-good, 1 acceptable). No transcription junk reached an acta. Writer errors: technical mixing steps listed as acuerdos (Dec 1 22:14); a task done during the call listed as a compromiso (Nov 28). The writer prompt now says both explicitly, plus that an unresolved objection leaves a proposal without decision. A replay (DeepSeek, `high`, current prompt minus a later softening of the objection wording) fixed both. A Scrum «approval» flagged by an audit was kept: after doubts, «¿se propone este?» → «Listo», and the group then worked in Taiga.
+- **Draft noise:** loops inside one segment («no» ×100) and short-batch loops under 20 s («Y de la que se están en el sector.» ×9) reached drafts. Replaying the two archived loop WAVs through Pi whisper: without the session prompt they are near-silent («de la», «y»); with it they loop; with `-mc 0` they return «de la vida.». Now: `isShortLoop` (≥4 segments, one ≥3-word line ≥75 %) triggers the existing `-mc 0` retry; «de la vida/cámara/serie» as whole segments are filtered; `collapseRepeats` cuts a unit of 1–12 words repeated ≥6 times to three (one for sentences) plus «…». Replayed over 6,438 archived segments: 10 drops, 42 collapses, all stutters or loops; a threshold of 4 also cut meaningful speech, hence 6.
+
+Proof: 1,828 tests, format, typecheck and build green; the built client transcribed a synthetic Spanish clip on the real DiveMac worker (1.3 s, worker completed 307 → 308) and read its status endpoint. A real 429 was not produced (that needs a DiveMac change); the refusal path is covered by HTTP fixture tests. Private artifacts: `~/ChopperBot-private-assets/minutas-review-20261204/`.

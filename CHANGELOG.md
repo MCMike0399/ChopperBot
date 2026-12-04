@@ -14,6 +14,12 @@ Versionado semántico (`MAYOR.MENOR.PARCHE`):
 
 ---
 
+## 2.19.1 — 2026-12-04
+
+- **Las minutas salen más rápido cuando la computadora de transcripción está ocupada.** A veces esa computadora pide esperar unos segundos porque está muy cargada. Antes, en cuanto decía «ahora no», pasaba cinco minutos de audio a la Raspberry, mucho más lenta; el 1 de diciembre eso pasó 16 veces en tres reuniones. Ahora espero esos segundos y vuelvo a preguntar, y si de verdad no puede, regreso a ella al minuto en vez de a los cinco.
+- **Menos avisos de más.** El equipo de configuración ya no recibe un aviso por cada pausa corta de la computadora de transcripción. Si sigue sin poder trabajar más de diez minutos, sí llega el aviso, y ahora dice el motivo que ella reporta. Si falla de verdad, el aviso llega de inmediato, como antes.
+- **Actas más limpias.** Los ajustes técnicos de una sesión práctica ya no aparecen como «acuerdos», y lo que alguien ya hizo durante la misma llamada no aparece como compromiso pendiente. Además, la transcripción ya no se llena de frases repetidas cuando la grabación se atora en un bucle.
+
 ## 2.19.0 — 2026-11-28
 
 - **Las minutas vuelven a llegar rápido.** Durante unas dos semanas, la computadora que transcribe las reuniones rechazaba el trabajo y todo se hacía en la Raspberry, mucho más lenta: algunas minutas tardaron más de una hora en salir. Ya quedó arreglado, y si vuelve a pasar el equipo de configuración recibirá el aviso cada pocas horas, no solo una vez.

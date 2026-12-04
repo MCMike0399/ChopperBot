@@ -169,4 +169,13 @@ describe("2026-11-28 review rules", () => {
          "aunque haya ocurrido fuera del servidor, no es asunto de convivencia",
       );
    });
+
+   test("technical steps, unresolved objections and in-call work are not acuerdos or compromisos (2026-12-04)", () => {
+      const p = buildMinutesSystemPrompt();
+      expect(p).toContain("los pasos técnicos que se van haciendo");
+      expect(p).toContain(
+         "la objeción no se resuelve ni hay después aprobación",
+      );
+      expect(p).toContain("también el que se hizo durante la misma llamada");
+   });
 });

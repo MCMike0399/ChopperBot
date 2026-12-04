@@ -101,14 +101,16 @@ export class MinutasCapability implements Capability {
               }),
               localTranscriber,
               {
-                 onTransition: async (backend) => {
+                 onTransition: async (backend, reason) => {
                     if (!this.client) return;
                     await sendAdminAlert(
                        this.client,
                        [
                           backend === "local_fallback"
                              ? localTranscriber.isAvailable()
-                                ? "⚠️ DiveMac no pudo transcribir. ChopperBot continuará en la Pi con recursos limitados y volverá a intentar DiveMac automáticamente. Los audios siguen guardados en la Pi."
+                                ? reason
+                                   ? `⚠️ DiveMac sigue rechazando trabajo por falta de capacidad (motivo que reporta: «${reason}»). ChopperBot continuará en la Pi con recursos limitados y volverá a intentar DiveMac automáticamente. Los audios siguen guardados en la Pi.`
+                                   : "⚠️ DiveMac no pudo transcribir. ChopperBot continuará en la Pi con recursos limitados y volverá a intentar DiveMac automáticamente. Los audios siguen guardados en la Pi."
                                 : "⚠️ DiveMac no pudo transcribir y falta el transcriptor de respaldo en la Pi. Los audios siguen guardados para recuperarlos; revisa la instalación de whisper.cpp."
                              : "✅ DiveMac volvió a transcribir. ChopperBot vuelve a usarlo para procesar el audio; los archivos siguen guardados en la Pi.",
                        ],

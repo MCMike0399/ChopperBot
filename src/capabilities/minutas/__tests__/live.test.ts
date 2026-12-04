@@ -14,7 +14,9 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
    LiveTranscriber,
    appendLedger,
+   collapseRepeats,
    isDegenerateTranscript,
+   isShortLoop,
    isWhisperHallucination,
    mapBatchSegments,
    planBatches,
@@ -126,6 +128,9 @@ describe("mapBatchSegments", () => {
          "— — — — —",
          "Suscríbete al canal",
          "Subtítulos en español de la comunidad",
+         "de la cámara.",
+         " de la vida.",
+         "Y de la serie.",
       ])
          expect(isWhisperHallucination(junk)).toBe(true);
       for (const real of [
@@ -133,6 +138,8 @@ describe("mapBatchSegments", () => {
          "el canal de minutas ya quedó",
          "¿Lo subimos en español o en inglés?",
          "a ver, *ojo* con eso",
+         "la serie de la vida",
+         "de la vida de mi abuela.",
       ])
          expect(isWhisperHallucination(real)).toBe(false);
    });
@@ -375,6 +382,67 @@ describe("isDegenerateTranscript (2026-10-13 «(Los Chacóns)» ×60)", () => {
    });
 });
 
+describe("isShortLoop (2026-11-28 short-batch loops)", () => {
+   const segs = (...texts: string[]) =>
+      texts.map((text, i) => ({
+         startMs: i * 1000,
+         endMs: i * 1000 + 900,
+         text,
+      }));
+   it("flags one sentence filling a short batch", () => {
+      expect(
+         isShortLoop(
+            segs(
+               "Estos son los primeros artistas en el canal y los",
+               ...Array(4).fill("Estos son los primeros artistas en el mundo."),
+            ),
+         ),
+      ).toBe(true);
+   });
+   it("leaves short genuine repetition and varied speech alone", () => {
+      expect(isShortLoop(segs("sí", "sí", "sí", "sí", "sí"))).toBe(false);
+      expect(isShortLoop(segs("no, no", "no, no", "no, no", "no, no"))).toBe(
+         false,
+      );
+      expect(isShortLoop(segs(...Array(4).fill("a ver dime"), "ok"))).toBe(
+         true,
+      );
+      expect(
+         isShortLoop(
+            segs("a ver dime", "a ver dime", "a ver dime", "ok va", "ya está"),
+         ),
+      ).toBe(false);
+      expect(
+         isShortLoop(segs("uno dos tres", "uno dos tres", "uno dos tres")),
+      ).toBe(false);
+   });
+});
+
+describe("collapseRepeats (loops inside one segment)", () => {
+   it("cuts a long run to three, or to one for a repeated sentence", () => {
+      expect(collapseRepeats(`Esperate, ${"no, ".repeat(40)}no.`)).toBe(
+         "Esperate, no, no, no…",
+      );
+      expect(collapseRepeats(`A ver, ${"a ver, ".repeat(7)}ya. Sigue.`)).toBe(
+         "A ver, a ver, a ver… ya. Sigue.",
+      );
+      expect(
+         collapseRepeats(
+            Array(6).fill("no se siente que hay algo en el cuerpo,").join(" "),
+         ),
+      ).toBe("no se siente que hay algo en el cuerpo…");
+   });
+   it("keeps emphatic speech and ordinary text byte-for-byte", () => {
+      for (const t of [
+         "Sí, no. No, no, no tengo nada que sea así.",
+         "Va, va, va, va.",
+         "Es el primero,  el segundo y el tercero.",
+         "",
+      ])
+         expect(collapseRepeats(t)).toBe(t);
+   });
+});
+
 describe.skipIf(!hasFfmpeg)("transcribeBatch repetition-loop retry", () => {
    const dir = mkdtempSync(join(tmpdir(), "minutas-loop-"));
    afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -477,6 +545,46 @@ describe.skipIf(!hasFfmpeg)("transcribeBatch repetition-loop retry", () => {
       expect(
          readLedger(dir).get("audio/511-Lugek.pcm")!.segments[0]!.text,
       ).toBe("[audio sin transcribir, ~43 s]");
+   });
+
+   it("retries a short batch looping one sentence, and drops the retry's stock phrase", async () => {
+      // 2026-11-28 batch-1075: ~19 s of background audio came back as
+      // «Y de la que se están en el sector.» ×9; on the same WAV, `-mc 0`
+      // returns «de la vida.», which is not speech either.
+      writeFileSync(
+         join(dir, "audio/1075-anon.pcm"),
+         Buffer.alloc(PCM_BYTES_PER_SECOND * 14),
+      );
+      const opts: Array<boolean> = [];
+      const t: Transcriber = {
+         isAvailable: () => true,
+         transcribe: async (_wav, outBase, o) => {
+            opts.push(o?.noContext ?? false);
+            await writeFile(`${outBase}.json`, "{}");
+            return o?.noContext
+               ? [{ startMs: 0, endMs: 2000, text: " de la vida." }]
+               : Array.from({ length: 9 }, (_, i) => ({
+                    startMs: i * 1500,
+                    endMs: i * 1500 + 1400,
+                    text: " Y de la que se están en el sector.",
+                 }));
+         },
+      };
+      const entries = await transcribeBatch(t, dir, {
+         name: "batch-1075-anon",
+         speaker: "anon",
+         bursts: [
+            burst({
+               seq: 1075,
+               file: "audio/1075-anon.pcm",
+               startedAtMs: 0,
+               bytes: PCM_BYTES_PER_SECOND * 14,
+            }),
+         ],
+      });
+      expect(opts).toEqual([false, true]);
+      // Nothing was said: no invented speech, and no gap marker either.
+      expect(entries[0]!.segments).toEqual([]);
    });
 
    it("a normal batch is transcribed exactly once", async () => {

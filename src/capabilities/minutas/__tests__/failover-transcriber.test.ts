@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { FailoverTranscriber } from "../failover-transcriber.js";
+import { RemoteRefusedError } from "../remote-transcriber.js";
 import type { Transcriber } from "../transcriber.js";
 
 const remoteSegments = [{ startMs: 0, endMs: 1000, text: "remoto" }];
@@ -129,6 +130,70 @@ describe("automatic transcription fallback", () => {
          ["local_fallback"],
          ["remote"],
          ["local_fallback"],
+      ]);
+   });
+
+   it("retries a refusing worker after a short cooldown, probing without waiting, and stays quiet through brief refusals", async () => {
+      // 2026-12-01: 16 refusals across three meetings, each cleared within
+      // minutes, but each one put five minutes of audio on the Pi's two
+      // threads and sent the config channel an outage + recovery pair.
+      const { remote, local } = engines();
+      remote.transcribe.mockRejectedValueOnce(
+         new RemoteRefusedError("CPU saturated"),
+      );
+      const onTransition = vi.fn(async () => {});
+      let now = 0;
+      const t = new FailoverTranscriber(remote, local, {
+         now: () => now,
+         cooldownMs: 300_000,
+         refusedCooldownMs: 60_000,
+         refusalAlertGraceMs: 600_000,
+         onTransition,
+      });
+      const options = { prompt: "RevZ" };
+      expect(await t.transcribe("a.wav", "a", options)).toEqual(localSegments);
+      expect(remote.transcribe).toHaveBeenLastCalledWith("a.wav", "a", options);
+      expect(t.status().remoteRetryAt).toBe(60_000);
+      now = 30_000;
+      await t.transcribe("b.wav", "b", options);
+      expect(remote.transcribe).toHaveBeenCalledTimes(1);
+      now = 60_000;
+      expect(await t.transcribe("c.wav", "c", options)).toEqual(remoteSegments);
+      // The probe asks once: in fallback, the Pi is already doing the work.
+      expect(remote.transcribe).toHaveBeenLastCalledWith("c.wav", "c", {
+         ...options,
+         admissionWaitMs: 0,
+      });
+      expect(t.status().backend).toBe("remote");
+      expect(onTransition).not.toHaveBeenCalled();
+   });
+
+   it("alerts with the worker's reason once refusals outlast the grace period, then announces recovery", async () => {
+      const { remote, local } = engines();
+      remote.transcribe.mockRejectedValue(
+         new RemoteRefusedError("protected service unhealthy"),
+      );
+      const onTransition = vi.fn(async () => {});
+      let now = 0;
+      const t = new FailoverTranscriber(remote, local, {
+         now: () => now,
+         refusedCooldownMs: 60_000,
+         refusalAlertGraceMs: 600_000,
+         onTransition,
+      });
+      for (now = 0; now < 600_000; now += 60_000) await t.transcribe("a", "a");
+      expect(onTransition).not.toHaveBeenCalled();
+      now = 600_000;
+      await t.transcribe("b", "b");
+      expect(onTransition.mock.calls).toEqual([
+         ["local_fallback", "protected service unhealthy"],
+      ]);
+      remote.transcribe.mockResolvedValue(remoteSegments);
+      now = 660_000;
+      await t.transcribe("c", "c");
+      expect(onTransition.mock.calls).toEqual([
+         ["local_fallback", "protected service unhealthy"],
+         ["remote"],
       ]);
    });
 
