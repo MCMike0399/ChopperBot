@@ -14,6 +14,10 @@ Versionado semántico (`MAYOR.MENOR.PARCHE`):
 
 ---
 
+## 2.19.2 — 2026-12-07
+
+- **El bot vuelve aunque el almacén de archivos tarde en arrancar.** Tras un reinicio de la Raspberry, ChopperBot ya no se queda esperando al almacén. El taller usa Discord mientras tanto y vuelve a guardar archivos en el almacén cuando se recupera.
+
 ## 2.19.1 — 2026-12-04
 
 - **Las minutas salen más rápido cuando la computadora de transcripción está ocupada.** A veces esa computadora pide esperar unos segundos porque está muy cargada. Antes, en cuanto decía «ahora no», pasaba cinco minutos de audio a la Raspberry, mucho más lenta; el 1 de diciembre eso pasó 16 veces en tres reuniones. Ahora espero esos segundos y vuelvo a preguntar, y si de verdad no puede, regreso a ella al minuto en vez de a los cinco.

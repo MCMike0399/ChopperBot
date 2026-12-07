@@ -1,0 +1,18 @@
+# Opt-in Pi user unit. Docker still owns the container's normal restart policy.
+# Install deploy/recover-minio.sh to ~/.local/libexec/chopperbot-recover-minio
+# and this unit to ~/.config/systemd/user/, then daemon-reload and enable --now.
+[Unit]
+Description=Recover ChopperBot's MinIO after the Pi's Docker and Tailscale are ready
+# Docker and the address can come up after the user manager, even on slow boots.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh %h/.local/libexec/chopperbot-recover-minio minio minio_default http://127.0.0.1:9500/minio/health/live
+TimeoutStartSec=30s
+Restart=on-failure
+RestartSec=15s
+RemainAfterExit=yes
+
+[Install]
+WantedBy=default.target
