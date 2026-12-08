@@ -14,6 +14,10 @@ Versionado semántico (`MAYOR.MENOR.PARCHE`):
 
 ---
 
+## 2.21.0 — 2026-12-08
+
+- **ChopperBot sigue respondiendo si se acaba la cuota de la suscripción.** Cambia temporalmente al servicio alternativo y vuelve a la suscripción cuando se renueva la cuota.
+
 ## 2.20.0 — 2026-12-08
 
 - **ChopperBot sigue usando el mismo modelo.** Ahora puede usar una suscripción para responder y leer imágenes. La búsqueda web sigue funcionando por separado.

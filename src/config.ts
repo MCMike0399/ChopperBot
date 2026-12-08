@@ -182,6 +182,13 @@ const ConfigSchema = z
          emptyToUndefined,
          z.string().min(1).optional(),
       ),
+      OPENCODE_GO_QUOTA_FALLBACK: z.preprocess(
+         emptyToUndefined,
+         z
+            .enum(["true", "false"])
+            .default("false")
+            .transform((v) => v === "true"),
+      ),
       DEEPSEEK_API_KEY: z.preprocess(
          emptyToUndefined,
          z.string().min(1).optional(),
@@ -626,17 +633,24 @@ export interface TextBackend {
 export const deepSeekApiKey =
    config.DEEPSEEK_API_KEY ?? config.DEEP_SEEK_API_KEY;
 const usingGo = config.LLM_CHAT_PROVIDER === "opencode-go";
-export const textBackend: TextBackend = {
-   provider: config.LLM_CHAT_PROVIDER,
-   apiKey: usingGo ? config.OPENCODE_GO_API_KEY : deepSeekApiKey,
-   baseUrl: usingGo
-      ? "https://opencode.ai/inference/go/openai/v1"
-      : config.DEEPSEEK_BASE_URL,
-   modelId: usingGo ? "deepseek-v4.1-flash" : config.DEEPSEEK_MODEL_ID,
+export const directDeepSeekBackend: TextBackend = {
+   provider: "deepseek",
+   apiKey: deepSeekApiKey,
+   baseUrl: config.DEEPSEEK_BASE_URL,
+   modelId: config.DEEPSEEK_MODEL_ID,
    supportsThinkingSwitch: true,
    maxOutputTokens: config.DEEPSEEK_MAX_OUTPUT_TOKENS,
    maxConcurrent: config.DEEPSEEK_MAX_CONCURRENT,
 };
+export const textBackend: TextBackend = usingGo
+   ? {
+        ...directDeepSeekBackend,
+        provider: "opencode-go",
+        apiKey: config.OPENCODE_GO_API_KEY,
+        baseUrl: "https://opencode.ai/inference/go/openai/v1",
+        modelId: "deepseek-v4.1-flash",
+     }
+   : directDeepSeekBackend;
 
 /** Community-facing name of the live brain. Not the wire model id. Kept as a
  * function (not a constant) because capability preambles interpolate it and it

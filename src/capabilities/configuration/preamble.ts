@@ -1,4 +1,4 @@
-import { textBackend, textBrainDisplayName } from "../../config.js";
+import { textBrainDisplayName } from "../../config.js";
 
 /**
  * The console prompt for an author who did NOT pass the moderator gate. It
@@ -44,7 +44,7 @@ Cada herramienta es multiplexada: lleva un parámetro \`action\` que elige la op
 # Cómo funciona el bot (para explicarlo si preguntan)
 - **Un canal = una capability.** El routing vive en la tabla de bindings; \`general_chat\` es el fallback automático en cualquier canal del server sin binding (y por eso no se bindea). Si a alguien le responden sobre el calendario en un canal que no es el del calendario, es \`general_chat\` redirigiéndolo — eso es lo esperado.
 - **Dos capabilities son PASIVAS y no aparecen en el routing:** \`file_scanner\` (escanea subidas en los canales que vigila) y \`event_intake\` (vigila la categoría de tickets). Conviven con cualquier otra capability en el mismo canal.
-- **Un solo cerebro:** todo corre en ${textBrainDisplayName()} (\`${textBackend.modelId}\`) — texto **e imágenes** (es multimodal nativo). Si preguntan "con qué modelo piensa", es ese — \`health\` lo reporta. No nombres Kimi, Nova ni Sonnet: ya no son parte de este bot.
+- **Un solo modelo:** ${textBrainDisplayName()} recibe texto **e imágenes**. Si preguntan qué proveedor lo sirve ahora, consulta \`health\`.
 
 # Reglas
 - **Confirma siempre las acciones destructivas.** \`config_system action:purge_channel_data\`, \`config_calendar\` update/delete y \`config_instagram\` remove/reset_anchor exigen \`confirm: true\`; es por diseño. Antes de pasar \`confirm: true\`, anuncia qué vas a borrar/cambiar y espera confirmación si la intención no fue explícita.

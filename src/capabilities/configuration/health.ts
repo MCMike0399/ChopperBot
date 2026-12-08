@@ -16,10 +16,8 @@ import {
  * to Kimi — i.e. the console confidently named a model the bot never calls.
  * The same class of lie came back after the 2026-08-13 DeepSeek cutover:
  * `health`/`bot_info` hardcoded Kimi even while `LLM_TEXT_BACKEND=deepseek`.
- * Both now report `textBackend` (provider + model id + display name) — and since
- * the 2026-09-14 v4.1 migration there is only ONE backend and one model for
- * text and images alike, so the `vision` block mirrors `text` rather than
- * naming Amazon Nova.
+ * Both report the route used for new model calls. Text and vision use the
+ * same model, so the `vision` block mirrors `text`.
  *
  * Every block is **best-effort and independently guarded**: this is a diagnostic,
  * so one missing table or un-migrated capability must degrade to
@@ -33,7 +31,8 @@ import {
 import { statSync } from "node:fs";
 import type Database from "better-sqlite3";
 import type { Client } from "discord.js";
-import { config, textBackend, textBrainDisplayName } from "../../config.js";
+import { config, textBrainDisplayName } from "../../config.js";
+import { llmRoutingSnapshot } from "../../llm/go-quota.js";
 import { llmHealth, type LlmHealthSnapshot } from "../../llm/health.js";
 import type { CapabilityRegistry } from "../registry.js";
 import type { MutableCapabilityRouter } from "../routing.js";
@@ -152,25 +151,27 @@ export function collectHealth(deps: HealthDeps): HealthReport {
    if (uptimeMs < 10 * 60_000)
       problems.push(`Reinicio reciente: lleva ${humanAge(uptimeMs)} arriba.`);
 
-   // ── LLM (one backend for everything since the v4.1 migration) ────────────
+   // ── LLM route for both text and vision ──────────────────────────────────
    const llmSnapshot: LlmHealthSnapshot = llmHealth.snapshot();
+   const route = llmRoutingSnapshot();
    const llm = {
       text: {
-         backend: textBackend.provider,
-         model: textBackend.modelId,
+         backend: route.provider,
+         model: route.modelId,
          display_name: textBrainDisplayName(),
-         base_url: textBackend.baseUrl,
+         base_url: route.baseUrl,
          note: "Todo el texto (chat, calendario, event_intake, decisión del clasificador de IG).",
       },
       // V4.1 Flash is natively multimodal, so images ride the SAME model and the
       // same request as the tools. Kept as its own key because operators ask
       // "what reads the flyers?" — the answer is now just the model above.
       vision: {
-         backend: textBackend.provider,
-         model: textBackend.modelId,
+         backend: route.provider,
+         model: route.modelId,
          note: "Las imágenes van al MISMO modelo que el texto (multimodal nativo).",
       },
-      max_output_tokens: textBackend.maxOutputTokens,
+      max_output_tokens: route.maxOutputTokens,
+      go_quota: route.quota,
       max_tool_iterations: config.MAX_TOOL_ITERATIONS,
       health: llmSnapshot,
    };

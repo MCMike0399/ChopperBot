@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import OpenAI from "openai";
-import { config, textBackend } from "../config.js";
+import { config, directDeepSeekBackend, textBackend } from "../config.js";
 import { log } from "../log.js";
 import { Semaphore } from "./gate.js";
+import { goQuotaFallback } from "./go-quota.js";
 import { isContentFilterRejection, llmHealth } from "./health.js";
 import {
    WEB_SEARCH_INSTRUCTIONS,
@@ -56,6 +57,13 @@ const client = textBackend.apiKey
         baseURL: textBackend.baseUrl,
      })
    : null;
+const fallbackClient =
+   goQuotaFallback && directDeepSeekBackend.apiKey
+      ? new OpenAI({
+           apiKey: directDeepSeekBackend.apiKey,
+           baseURL: directDeepSeekBackend.baseUrl,
+        })
+      : null;
 
 /**
  * Effort tier — a thinking mode on the one model, never a different model.
@@ -146,6 +154,7 @@ export class TurnAbortedError extends Error {
 const completionGate = new Semaphore(textBackend.maxConcurrent);
 
 interface AgentTrace {
+   route: Pick<typeof textBackend, "provider" | "modelId">;
    iterations: number;
    toolCalls: Array<{
       name: string;
@@ -168,7 +177,7 @@ async function observedCompletion<T>(call: () => Promise<T>): Promise<T> {
       llmHealth.reportSuccess();
       return result;
    } catch (err) {
-      llmHealth.reportFailure(err);
+      if (!(err instanceof TurnAbortedError)) llmHealth.reportFailure(err);
       throw err;
    }
 }
@@ -393,13 +402,6 @@ async function askFlash(
       throw new Error("No API key is set for the selected LLM chat provider");
    }
    const activeClient = client;
-   const complete = (params: OpenAI.ChatCompletionCreateParamsNonStreaming) =>
-      completionGate.run(() =>
-         activeClient.chat.completions.create(params, requestOptions),
-      );
-   // ONE model. Effort never buys a pricier one (V4-Pro measured identical to
-   // Flash on the tool battery while being ~48% slower and 3.1× the price).
-   const modelId = textBackend.modelId;
    const tier = normalizeEffort(effort);
    let thinking = buildThinkingParam(tier);
    const convo: ChatMessage[] = [
@@ -424,6 +426,7 @@ async function askFlash(
    ];
 
    const trace: AgentTrace = {
+      route: textBackend,
       iterations: 0,
       toolCalls: [],
       inputTokens: 0,
@@ -432,6 +435,30 @@ async function askFlash(
       promptCacheHitTokens: 0,
       promptCacheMissTokens: 0,
    };
+   const complete = (
+      params: Omit<OpenAI.ChatCompletionCreateParamsNonStreaming, "model">,
+   ) =>
+      completionGate.run(() => {
+         const primary = () => {
+            trace.route = textBackend;
+            return activeClient.chat.completions.create(
+               { ...params, model: textBackend.modelId },
+               requestOptions,
+            );
+         };
+         const direct = fallbackClient;
+         if (!goQuotaFallback || !direct) return primary();
+         // Reissue only the denied completion, with its current tool results.
+         // Restarting the turn here could repeat a calendar or moderation action.
+         return goQuotaFallback.complete(primary, () => {
+            if (shouldAbort?.()) throw abortTurn(trace);
+            trace.route = directDeepSeekBackend;
+            return direct.chat.completions.create({
+               ...params,
+               model: directDeepSeekBackend.modelId,
+            });
+         });
+      });
    let finalText = "";
    let lastFinishReason: string | undefined;
    // Thinking mode can spend every output token on reasoning_content and return
@@ -470,7 +497,6 @@ async function askFlash(
          observedTextCompletion(
             () =>
                complete({
-                  model: modelId,
                   messages: convo.slice() as never,
                   tools:
                      openAiTools.length > 0
@@ -698,7 +724,6 @@ async function askFlash(
          try {
             const forced = await observedCompletion(() =>
                complete({
-                  model: modelId,
                   messages: convo.slice() as never,
                   max_tokens: textBackend.maxOutputTokens,
                   // Same mode as the main loop: the forcing pass must not silently
@@ -729,7 +754,11 @@ async function askFlash(
                });
             }
          } catch (err) {
-            if (err instanceof ContentFilterRejection) throw err;
+            if (
+               err instanceof ContentFilterRejection ||
+               err instanceof TurnAbortedError
+            )
+               throw err;
             log.error({ err }, "Forcing pass failed");
             break;
          }
@@ -746,9 +775,9 @@ async function askFlash(
 
    log.info(
       {
-         backend: textBackend.provider,
+         backend: trace.route.provider,
          effort: tier,
-         model: modelId,
+         model: trace.route.modelId,
          iterations: trace.iterations,
          toolCalls: trace.toolCalls.length,
          tools: trace.toolCalls.map((t) => t.name),
@@ -856,7 +885,7 @@ function buildOpenAiTools(specs: ToolSpec[]): unknown[] {
 function abortTurn(trace: AgentTrace): TurnAbortedError {
    log.info(
       {
-         backend: textBackend.provider,
+         backend: trace.route.provider,
          iterations: trace.iterations,
          toolCalls: trace.toolCalls.length,
       },
