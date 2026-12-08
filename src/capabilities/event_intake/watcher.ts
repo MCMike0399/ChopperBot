@@ -358,6 +358,7 @@ export class EventIntakeWatcher {
          { role: "user", content: userText },
       ]);
       const reply = await ask({
+         conversationKey: `agitprop:${ticket.channel_id}`,
          webSearch: true,
          webSearchRequestText: userText,
          system,
@@ -598,6 +599,7 @@ export class EventIntakeWatcher {
          // High tier: this is the turn where a mod's approval runs the real
          // calendar_create_event tool loop.
          reply = await ask({
+            conversationKey: `event-intake:${message.channelId}`,
             system,
             messages: turns,
             tools,

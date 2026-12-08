@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import type { Client, Message } from "discord.js";
-import { config, getChannelCapabilityMap } from "./config.js";
+import { config, getChannelCapabilityMap, textBackend } from "./config.js";
 import { log } from "./log.js";
 import { SqliteMemoryStore, NamespacedMemory } from "./memory/store.js";
 import {
@@ -44,6 +44,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(__dirname, "..");
 
 export async function run(): Promise<void> {
+   log.info(
+      { backend: textBackend.provider, model: textBackend.modelId },
+      "llm.chat_configured",
+   );
    // 0. Crash detection: did the previous run die without a clean shutdown?
    //    Checked first (consumes the markers); the alert posts after login.
    const dataDir = resolve(PROJECT_ROOT, config.CHOPPERBOT_DATA_DIR);

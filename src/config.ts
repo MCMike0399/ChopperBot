@@ -173,17 +173,15 @@ const ConfigSchema = z
          .min(0)
          .max(23)
          .default(10),
-      // ── DeepSeek — the ONLY brain (v4.1 migration, 2026-09-14) ─────────────────
-      // Every turn, text and image alike, runs on DeepSeek-V4.1-Flash through the
-      // OpenAI-compatible chat-completions API (the `openai` SDK). There is no
-      // second backend: Amazon Bedrock/Nova is gone (V4.1 Flash reads images
-      // natively), and Moonshot Kimi is gone with it. `textBackend` below is
-      // therefore a single resolved object rather than a selector — see the
-      // standing rule in docs/llm.md before reintroducing a provider slot.
-      //
-      // Both key spellings are accepted: DEEPSEEK_API_KEY is canonical,
-      // DEEP_SEEK_API_KEY is the spelling already sitting in the Pi's .env. Set
-      // either; at least one is REQUIRED (enforced by the superRefine below).
+      // One Flash model serves text and images. Go changes who serves model
+      // requests, not where web search sends its queries.
+      LLM_CHAT_PROVIDER: z
+         .enum(["deepseek", "opencode-go"])
+         .default("deepseek"),
+      OPENCODE_GO_API_KEY: z.preprocess(
+         emptyToUndefined,
+         z.string().min(1).optional(),
+      ),
       DEEPSEEK_API_KEY: z.preprocess(
          emptyToUndefined,
          z.string().min(1).optional(),
@@ -551,15 +549,24 @@ const ConfigSchema = z
       ),
    })
    .superRefine((c, ctx) => {
-      // DeepSeek is the only brain — text and vision alike — so its key is
-      // unconditionally required. There is no fallback backend to boot onto.
-      if (!(c.DEEPSEEK_API_KEY ?? c.DEEP_SEEK_API_KEY)) {
+      const deepSeekKey = c.DEEPSEEK_API_KEY ?? c.DEEP_SEEK_API_KEY;
+      if (!deepSeekKey) {
          ctx.addIssue({
             code: z.ZodIssueCode.custom,
             path: ["DEEPSEEK_API_KEY"],
             message:
-               "DEEPSEEK_API_KEY (or DEEP_SEEK_API_KEY) is required — DeepSeek V4.1 Flash is the only LLM backend",
+               "DEEPSEEK_API_KEY (or DEEP_SEEK_API_KEY) is required for DeepSeek web search",
          });
+      }
+      if (c.LLM_CHAT_PROVIDER === "opencode-go") {
+         if (!c.OPENCODE_GO_API_KEY || c.OPENCODE_GO_API_KEY === deepSeekKey) {
+            ctx.addIssue({
+               code: z.ZodIssueCode.custom,
+               path: ["OPENCODE_GO_API_KEY"],
+               message:
+                  "OpenCode Go requires its own OPENCODE_GO_API_KEY, distinct from the DeepSeek key",
+            });
+         }
       }
       if (
          (c.MINIO_ACCESS_KEY && !c.MINIO_SECRET_KEY) ||
@@ -587,18 +594,9 @@ if (!parsed.success) {
 export const config = parsed.data;
 export type Config = typeof config;
 
-/**
- * The resolved LLM backend — one object, one provider (v4.1 migration).
- *
- * Before 2026-09-14 this was a *selector* (Kimi / DeepSeek / Bedrock), because
- * the text brain could not see images and Amazon Nova had to serve the vision
- * path. DeepSeek-V4.1-Flash is natively multimodal, so both halves collapsed
- * into one provider and this object lost its branch. src/llm/client.ts reads
- * this instead of raw env vars, which is the seam a future provider would use —
- * but do not add one back without re-reading docs/llm.md.
- */
+/** Resolved chat backend. Text and vision always use the same model and route. */
 export interface TextBackend {
-   provider: "deepseek";
+   provider: Config["LLM_CHAT_PROVIDER"];
    apiKey: string | undefined;
    baseUrl: string;
    /**
@@ -625,11 +623,16 @@ export interface TextBackend {
    maxConcurrent: number;
 }
 
+export const deepSeekApiKey =
+   config.DEEPSEEK_API_KEY ?? config.DEEP_SEEK_API_KEY;
+const usingGo = config.LLM_CHAT_PROVIDER === "opencode-go";
 export const textBackend: TextBackend = {
-   provider: "deepseek",
-   apiKey: config.DEEPSEEK_API_KEY ?? config.DEEP_SEEK_API_KEY,
-   baseUrl: config.DEEPSEEK_BASE_URL,
-   modelId: config.DEEPSEEK_MODEL_ID,
+   provider: config.LLM_CHAT_PROVIDER,
+   apiKey: usingGo ? config.OPENCODE_GO_API_KEY : deepSeekApiKey,
+   baseUrl: usingGo
+      ? "https://opencode.ai/inference/go/openai/v1"
+      : config.DEEPSEEK_BASE_URL,
+   modelId: usingGo ? "deepseek-v4.1-flash" : config.DEEPSEEK_MODEL_ID,
    supportsThinkingSwitch: true,
    maxOutputTokens: config.DEEPSEEK_MAX_OUTPUT_TOKENS,
    maxConcurrent: config.DEEPSEEK_MAX_CONCURRENT,

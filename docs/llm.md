@@ -2,14 +2,14 @@
 
 > Topic doc — part of the [CLAUDE.md](../CLAUDE.md) router. Read it BEFORE working in this area, and keep it current in the same change as any behavior change (doc protocol ①/② in the index).
 
-**One backend, one model, one loop (v4.1 migration, 2026-09-14).** Every turn — Discord chat, the calendar/config tool-calling, event-intake proposals, the IG classifier, and anything carrying an **image** — runs on **DeepSeek V4.1 Flash** (`deepseek-flash`) through the OpenAI-compatible chat-completions API (the `openai` SDK) against `https://api.deepseek.com/v1`. `ask()` has no routing branch left: it normalises the effort tier, sends the turn, and recovers from a provider moderation refusal.
+**One model, one loop.** Every model turn runs on **DeepSeek V4.1 Flash** through the OpenAI-compatible chat-completions API. The same request can carry text, images and tools. Direct DeepSeek (`deepseek-flash`) is the default for new installations. OpenCode Go (`deepseek-v4.1-flash`) can serve the same turns using its subscription allowance. One chat provider is chosen at boot, with no automatic fallback.
 
 This replaced **two** backends in one change, and the reasons they are gone are load-bearing:
 
 - **Amazon Bedrock / Amazon Nova Lite — deleted.** Nova was the images-only vision path, because no text brain could see. V4.1 Flash (released 2026-09-10) is natively multimodal, so the two-stage _"Nova transcribes, the text brain acts"_ split and the whole Bedrock Converse agent loop were removed. `@aws-sdk/client-bedrock-runtime` is gone from `package.json`.
 - **Moonshot Kimi — deleted.** It was the alternate text brain in the `LLM_TEXT_BACKEND` selector; with Nova gone the selector selected nothing meaningful.
 
-**Do not reintroduce a provider slot or a vision model without re-reading the [§Evidence](#evidence-the-live-probes) section below.** Every fact in this doc that sounds like a warning is there because a previous decision was made on a measurement.
+**Read the [live evidence](#evidence-the-live-probes) before changing the model or wire contract.** Every fact in this doc that sounds like a warning is there because a previous decision was made on a measurement.
 
 ## Shared web search (v2.13.0, 2026-10-25)
 
@@ -23,11 +23,11 @@ write permissions and delivery rechecks remain in the capability handlers.
 Background classifiers, automatic proposals/announcements, minutas writing and
 workshop compaction do not opt in; JSON-output calls never receive search.
 
-`web_search {query,count?}` calls the raw
-`POST https://api.deepseek.com/v1/tools/search` with the existing resolved DeepSeek
-key, independently of the configured chat base URL. No new credential, model or
-Responses API migration is required. The public query is the only text sent in
-the search request: no automatic history, `ori_question`, localization or files.
+`web_search {query,count?}` calls `POST https://api.deepseek.com/v1/tools/search`
+with the DeepSeek key, independent of the chat provider. In Go mode only
+this search endpoint receives the DeepSeek key. Search remains separately
+billed by DeepSeek. The public query is the only text sent to search, with
+no automatic history, `ori_question`, localization or files.
 The model is instructed to exclude private/personal information from its query;
 this is a prompt rule, not a semantic data-loss-prevention guarantee.
 
@@ -202,10 +202,19 @@ What they established:
 
 ## Env & config
 
-- **Required at boot:** `DEEPSEEK_API_KEY` (or the legacy spelling `DEEP_SEEK_API_KEY`, which is what the Pi's `.env` carries). There is no fallback backend, so a missing key is a hard boot failure (`superRefine` in `src/config.ts`).
-- `DEEPSEEK_BASE_URL` (default `https://api.deepseek.com/v1`), `DEEPSEEK_MODEL_ID` (default `deepseek-flash`), `DEEPSEEK_MAX_OUTPUT_TOKENS` (default `32768`), `DEEPSEEK_MAX_CONCURRENT` (default `3`), `MAX_TOOL_ITERATIONS` (default `10`), `MAX_CONCURRENT_TURNS` (default `3`).
-- **Removed and now inert:** `LLM_TEXT_BACKEND`, `KIMI_*`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`, `BEDROCK_MODEL_ID`, `BEDROCK_MODEL_LOW`, `MAX_OUTPUT_TOKENS`. Zod strips unknown keys, so a stale `.env` line cannot crash boot — `src/__tests__/config.test.ts` pins that. Clean them out anyway.
-- The resolved backend is the single `textBackend` object (`{provider, apiKey, baseUrl, modelId, supportsThinkingSwitch, maxOutputTokens, maxConcurrent}`); `client.ts` reads only that, which is the seam a future provider would use. `textBrainDisplayName()` returns `"DeepSeek V4.1 Flash"` and is interpolated into community-facing prompts — `health`/`bot_info` report `textBackend`, never a hardcoded name. That mistake has shipped twice (the console named `BEDROCK_MODEL_ID` after the Kimi repoint, then hardcoded Kimi after the DeepSeek cutover), so the console tests assert the payload contains neither `anthropic.claude` nor `nova`.
+- `DEEPSEEK_API_KEY` (legacy `DEEP_SEEK_API_KEY`) is required for search in both modes and also authenticates direct chat.
+- `LLM_CHAT_PROVIDER=opencode-go` requires a distinct `OPENCODE_GO_API_KEY`. Chat uses the fixed Go base URL `https://opencode.ai/inference/go/openai/v1` and model `deepseek-v4.1-flash`. `DEEPSEEK_BASE_URL` and `DEEPSEEK_MODEL_ID` apply only to the default `deepseek` mode.
+- Go requests identify as ChopperBot. Interactive requests send a hashed, namespaced conversation ID in `x-opencode-session`. Background calls use a fresh ID for each `ask()`. Tool steps, retries and the forcing pass reuse that ID. See [OpenCode Go](https://opencode.ai/docs/console/go/) for usage limits and the Console's separate Extra Usage setting.
+- Both routes share `DEEPSEEK_MAX_OUTPUT_TOKENS` (32768), `DEEPSEEK_MAX_CONCURRENT` (3), `MAX_TOOL_ITERATIONS` (10), and `MAX_CONCURRENT_TURNS` (3) by default.
+- `llm.chat_configured`, `agent_turn`, `health`, and `bot_info` report the resolved provider and model. If Go quota or auth fails, use the health alert and resolve Go access. To deliberately return to paid inference, set `LLM_CHAT_PROVIDER=deepseek` and restart. Search settings and state stay the same.
+- **Removed and inert:** `LLM_TEXT_BACKEND`, `KIMI_*`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`, `BEDROCK_MODEL_ID`, `BEDROCK_MODEL_LOW`, `MAX_OUTPUT_TOKENS`.
+
+**Go proof (2026-12-08):** All five live vision smoke cases passed with Go
+selected. Built client code made a live max-effort Go → DeepSeek Search → Go
+turn and cited the NASA URL returned by search. The probe asserted host-bound
+credentials and a stable session ID. Both Go responses reported zero cost.
+A fetch-level regression injects Go HTTP 429 and verifies there is no call
+to direct DeepSeek inference.
 
 ## Verify
 
@@ -217,6 +226,7 @@ npx vitest run src/llm src/__tests__/config.test.ts \
 
 | File                                                                                                                   | Covers                                                                                                                         |
 | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `src/llm/__tests__/hybrid.test.ts`                                                                                     | host and credential separation, session continuity, no paid fallback on Go rate limit                                          |
 | `src/llm/__tests__/client.test.ts`                                                                                     | the agent loop, tool round-trips, the per-turn cache, and images riding the same call as the tools                             |
 | `src/llm/__tests__/effort-tier.test.ts`                                                                                | every tier → request shape, the legacy `medium` alias, the default, retry and forcing-pass behaviour                           |
 | `src/llm/__tests__/contract.test.ts`                                                                                   | the exact wire JSON, including the image data URL, `response_format` only when asked, and the sampling params we must NOT send |

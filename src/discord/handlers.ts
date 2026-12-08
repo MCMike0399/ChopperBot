@@ -243,6 +243,7 @@ export function registerHandlers(client: Client, deps: HandlerDeps): void {
                   );
 
                   return ask({
+                     conversationKey: `discord:${message.channelId}`,
                      webSearch: true,
                      webSearchRequestText: userText,
                      system:

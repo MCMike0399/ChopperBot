@@ -213,10 +213,6 @@ describe("boot validation (DeepSeek-only backend)", () => {
       }) as never);
    }
 
-   // DeepSeek is the ONLY brain since the 2026-09-14 v4.1 migration — it serves
-   // text AND images — so its key is required unconditionally. There is no
-   // second backend left to boot onto, which is why these are plain
-   // "exits without the key" assertions rather than per-backend branches.
    test("boots with DEEPSEEK_API_KEY and resolves one DeepSeek backend", async () => {
       process.env.DEEPSEEK_API_KEY = "sk-deepseek-test";
       delete process.env.DEEP_SEEK_API_KEY;
@@ -233,6 +229,45 @@ describe("boot validation (DeepSeek-only backend)", () => {
       // ONE model for every tier — no second, pricier id, and no separate vision
       // model: V4.1 Flash reads images natively.
       expect(textBackend.supportsThinkingSwitch).toBe(true);
+   });
+
+   test("Go keeps its endpoint and key separate from the direct route", async () => {
+      process.env.LLM_CHAT_PROVIDER = "opencode-go";
+      process.env.OPENCODE_GO_API_KEY = "go-test";
+      process.env.DEEPSEEK_API_KEY = "deepseek-search-test";
+      process.env.DEEPSEEK_BASE_URL = "https://direct.example/v1";
+      process.env.DEEPSEEK_MODEL_ID = "direct-model";
+
+      const { textBackend, deepSeekApiKey } = await import("../config.js");
+      expect(textBackend).toMatchObject({
+         provider: "opencode-go",
+         baseUrl: "https://opencode.ai/inference/go/openai/v1",
+         modelId: "deepseek-v4.1-flash",
+         apiKey: "go-test",
+      });
+      expect(deepSeekApiKey).toBe("deepseek-search-test");
+   });
+
+   test.each(["", "same-key"])(
+      "Go rejects missing or reused credentials (%j)",
+      async (goKey) => {
+         process.env.LLM_CHAT_PROVIDER = "opencode-go";
+         process.env.OPENCODE_GO_API_KEY = goKey;
+         process.env.DEEPSEEK_API_KEY = "same-key";
+         mockExit();
+
+         await expect(import("../config.js")).rejects.toThrow("exit:1");
+      },
+   );
+
+   test("Go cannot start without a DeepSeek key for web search", async () => {
+      process.env.LLM_CHAT_PROVIDER = "opencode-go";
+      process.env.OPENCODE_GO_API_KEY = "go-test";
+      process.env.DEEPSEEK_API_KEY = "";
+      process.env.DEEP_SEEK_API_KEY = "";
+      mockExit();
+
+      await expect(import("../config.js")).rejects.toThrow("exit:1");
    });
 
    test("DEEP_SEEK_API_KEY is accepted as an alias (the spelling already in .env)", async () => {

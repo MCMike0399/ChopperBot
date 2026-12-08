@@ -15,7 +15,7 @@ Four capabilities ship in this repo:
 
 - TypeScript (strict) on Node ≥ 20 (the live deployment runs Node 22)
 - [discord.js](https://discord.js.org/) for the Discord gateway client
-- [DeepSeek V4.1 Flash](https://api-docs.deepseek.com/) via the OpenAI-compatible SDK (`deepseek-flash` model) — one backend for text **and** images
+- [DeepSeek V4.1 Flash](https://api-docs.deepseek.com/) via the OpenAI-compatible SDK — one model for text **and** images, served directly or through OpenCode Go
 - SQLite via [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) (WAL) for all persistence — one file, namespaced per capability
 - [pino](https://getpino.io/) for structured JSON logs
 - [vitest](https://vitest.dev/) for tests
@@ -31,7 +31,7 @@ pnpm run build
 pnpm run start
 ```
 
-**Required** env vars: `DISCORD_TOKEN`, `CHOPPERBOT_CONFIG_CHANNEL_ID`, `DEEPSEEK_API_KEY` (the legacy spelling `DEEP_SEEK_API_KEY` is also accepted). Everything else has a default — see `.env.example` for the full list (DeepSeek base URL / model / output budget / concurrency, attachment caps, Instagram session cookies and request budget, etc.).
+**Required** env vars: `DISCORD_TOKEN`, `CHOPPERBOT_CONFIG_CHANNEL_ID`, `DEEPSEEK_API_KEY` (the legacy spelling `DEEP_SEEK_API_KEY` is also accepted). Optional `LLM_CHAT_PROVIDER=opencode-go` uses `OPENCODE_GO_API_KEY` for model calls and keeps the DeepSeek key for web search. Direct DeepSeek chat is the default. See [LLM configuration](docs/llm.md#env--config) and `.env.example`.
 
 The bot logs JSON via pino; pipe through `pino-pretty` for readable output:
 

@@ -4,9 +4,8 @@
 process.env.DISCORD_TOKEN ??= "test-discord-token";
 process.env.DISCORD_CHANNEL_ID ??= "12345678901234567890";
 process.env.CHOPPERBOT_CONFIG_CHANNEL_ID ??= "12345678901234567899";
-// DeepSeek is the ONLY brain since the 2026-09-14 v4.1 migration (text AND
-// images), so its key is unconditionally required — there is no second backend
-// to fall back to. `src/config.ts` exits the process without it.
+// Direct chat is the test default, even if the production .env selects Go.
+process.env.LLM_CHAT_PROVIDER ??= "deepseek";
 process.env.DEEPSEEK_API_KEY ??= "sk-deepseek-test";
 process.env.MAX_TOOL_ITERATIONS ??= "5";
 process.env.LOG_LEVEL ??= "fatal";

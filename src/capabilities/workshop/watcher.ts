@@ -562,6 +562,7 @@ export class WorkshopWatcher {
             if (plan) presenter.announce(plan);
          }
          reply = await ask({
+            conversationKey: `workshop:${message.channelId}`,
             webSearch: true,
             webSearchRequestText: text,
             system,

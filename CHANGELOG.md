@@ -14,6 +14,10 @@ Versionado semántico (`MAYOR.MENOR.PARCHE`):
 
 ---
 
+## 2.20.0 — 2026-12-08
+
+- **ChopperBot sigue usando el mismo modelo.** Ahora puede usar una suscripción para responder y leer imágenes. La búsqueda web sigue funcionando por separado.
+
 ## 2.19.2 — 2026-12-07
 
 - **El bot vuelve aunque el almacén de archivos tarde en arrancar.** Tras un reinicio de la Raspberry, ChopperBot ya no se queda esperando al almacén. El taller usa Discord mientras tanto y vuelve a guardar archivos en el almacén cuando se recupera.

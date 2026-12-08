@@ -173,10 +173,6 @@ async function main() {
    console.log("Provider:", textBackend.provider);
    console.log("Model:   ", textBackend.modelId);
    console.log("Base URL:", textBackend.baseUrl);
-   console.log(
-      "Key:     ",
-      textBackend.apiKey ? textBackend.apiKey.slice(0, 6) + "…" : "(MISSING)",
-   );
    console.log();
 
    // 1. Plain text round-trip.
