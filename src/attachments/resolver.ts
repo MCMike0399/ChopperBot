@@ -60,7 +60,9 @@ export interface ImageAttachmentRef {
  * extension), so a file the vision path would reject is never advertised as a
  * usable image either.
  */
-export function listImageAttachments(message: Message): ImageAttachmentRef[] {
+export function listImageAttachments(
+   message: Pick<Message, "attachments">,
+): ImageAttachmentRef[] {
    const out: ImageAttachmentRef[] = [];
    for (const attachment of message.attachments.values()) {
       if (!detectFormat(attachment)) continue;
@@ -83,7 +85,7 @@ export function listImageAttachments(message: Message): ImageAttachmentRef[] {
  * fatal.
  */
 export async function resolveAttachments(
-   message: Message,
+   message: Pick<Message, "attachments">,
 ): Promise<Attachable[]> {
    if (message.attachments.size === 0) return [];
 

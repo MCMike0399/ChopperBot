@@ -4,6 +4,23 @@
 
 Rewritten 2026-06-21 from per-user to a single **global** server calendar. Mods talk to it in the bound **input** channel; rendered month PDFs + a master ICS are published to a separate **output** channel.
 
+## Fix a missing bot mention without reuploading — v2.21.1
+
+If you forgot to mention ChopperBot on a flyer in the calendar input channel,
+edit the original post within 10 minutes and add **@ChopperBot** to the caption.
+Select the bot itself, not the role with the same name. The bot processes the
+edited caption and original attachment once. This only applies to previously
+unaddressed uploads the bot saw while online. Edits to requests it already
+received do not run again, and calendar writes still require event authority
+checked at turn time. For an older upload, reply directly to the flyer with
+**@ChopperBot** and your request instead of reuploading the file.
+
+Gateway-listener regression tests cover the edit, overlapping duplicate edits,
+unchanged behavior for already-addressed posts, and refreshed caller roles.
+A built-handler replay used the real Discord attachment and model, received one
+reply, and read back the requested single event in a scratch calendar. It did
+not write to the production calendar or send anything to Discord.
+
 ## Create from a flyer — v2.14.0 (2026-10-28)
 
 In the calendar input channel, event staff can attach a flyer and address the bot
@@ -14,7 +31,8 @@ OCR service, new credential or schema migration. A creation request now covers
 **calendar entry + Discord scheduled event + attached flyer as cover** in the
 same turn. A request to read a flyer, change only the cover, or create only a
 calendar entry keeps that narrower scope. The normal mention/reply trigger and
-events-tier authorization remain in place; an unaddressed upload does not run.
+events-tier authorization remain in place; an unaddressed upload does not run
+unless the author addresses it with an edit as described above.
 
 For authorized image turns only, `banner-context.ts` fetches current guild roles,
 caller/bot membership, channels and scheduled events. The quoted JSON directory

@@ -4,6 +4,7 @@ import {
    Events,
    Message,
    PermissionFlagsBits,
+   type ClientEvents,
    type CloseEvent,
    type Guild,
 } from "discord.js";
@@ -22,6 +23,7 @@ import {
 import type { TurnAuthority } from "./mod-roles.js";
 import type { CapabilityRegistry } from "../capabilities/registry.js";
 import type { CapabilityRouter } from "../capabilities/routing.js";
+import { CALENDAR_CAPABILITY_ID } from "../capabilities/calendar/capability.js";
 import { GENERAL_CHAT_CAPABILITY_ID } from "../capabilities/general_chat/constants.js";
 import type { UserDirectory } from "../users/store.js";
 import { config } from "../config.js";
@@ -69,7 +71,13 @@ export const QUEUE_BUSY_REPLY =
 export const GENERIC_ERROR_REPLY =
    "Se me atravesó un error al responder eso. Inténtalo de nuevo en un momento.";
 
+const FLYER_EDIT_WINDOW_MS = 10 * 60_000;
+const MAX_PENDING_FLYER_EDITS = 200;
+
 export function registerHandlers(client: Client, deps: HandlerDeps): void {
+   // Only uploads observed unaddressed on this connection can become edit
+   // triggers. An old message reloaded from history might already have run.
+   const pendingFlyerEdits = new Set<string>();
    client.once(Events.ClientReady, (c) => {
       log.info(
          {
@@ -103,22 +111,56 @@ export function registerHandlers(client: Client, deps: HandlerDeps): void {
       log.error({ err }, "Discord client error");
    });
 
-   client.on(Events.MessageCreate, async (message) => {
+   const handleMessage = async (
+      message: ClientEvents[Events.MessageCreate][0],
+      trigger: "create" | "flyer_edit",
+   ) => {
       try {
          // A passive capability (e.g. event_intake in the ticket categories) owns
          // this channel via its own listener — stay out to avoid a double-reply.
          if (deps.claimedChannel?.(message)) return;
-         if (!shouldRespond(client, message, deps.router.allChannelIds()))
+         const isCalendar =
+            deps.router.resolve(message.channelId) === CALENDAR_CAPABILITY_ID;
+         const isFlyerEdit = trigger === "flyer_edit";
+         // An update may replace Discord.js's cached attachments while a turn
+         // is queued. Keep the text and files from the same accepted version.
+         const ownFiles = { attachments: message.attachments };
+         if (
+            isFlyerEdit &&
+            (!isCalendar || !listImageAttachments(ownFiles).length)
+         )
             return;
+         if (!shouldRespond(client, message, deps.router.allChannelIds())) {
+            if (
+               !isFlyerEdit &&
+               isCalendar &&
+               message.guildId &&
+               !message.author.bot &&
+               !message.webhookId &&
+               listImageAttachments(ownFiles).length
+            ) {
+               pendingFlyerEdits.add(message.id);
+               if (pendingFlyerEdits.size > MAX_PENDING_FLYER_EDITS)
+                  pendingFlyerEdits.delete(
+                     pendingFlyerEdits.values().next().value!,
+                  );
+            }
+            return;
+         }
 
          // Words (mentions resolved to names) + notes for stickers/files, or a
          // placeholder for an image-only mention — which used to be dropped
          // here, before its image was ever looked at.
-         const userText = composeUserText(
-            stripBotMention(client, message.content, message.guild).trim(),
-            message,
-         );
+         const requestText = stripBotMention(
+            client,
+            message.content,
+            message.guild,
+         ).trim();
+         const userText = composeUserText(requestText, message);
          if (!userText) return;
+         // Claim before any await: a repeated edit must not enqueue another
+         // calendar write or announcement, even if the first turn is pending.
+         pendingFlyerEdits.delete(message.id);
 
          // Lazily register the Discord user. Idempotent; refreshes tag +
          // last_seen_at on every interaction so capabilities can attribute and
@@ -151,6 +193,8 @@ export function registerHandlers(client: Client, deps: HandlerDeps): void {
                   let capability = capabilityId
                      ? deps.registry.get(capabilityId)
                      : undefined;
+                  if (isFlyerEdit && capability?.id !== CALENDAR_CAPABILITY_ID)
+                     return "";
                   if (!capability) {
                      // Fallback: any unbound channel in a guild the bot is in falls
                      // through to general_chat for a conversational intro + redirect.
@@ -168,8 +212,8 @@ export function registerHandlers(client: Client, deps: HandlerDeps): void {
                      attributeAuthors:
                         capability.id === GENERAL_CHAT_CAPABILITY_ID,
                   });
-                  const attachments = await resolveAttachments(message);
-                  const imageRefs = listImageAttachments(message);
+                  const attachments = await resolveAttachments(ownFiles);
+                  const imageRefs = listImageAttachments(ownFiles);
                   const context = await gatherTurnContext(
                      client,
                      message,
@@ -212,16 +256,14 @@ export function registerHandlers(client: Client, deps: HandlerDeps): void {
                      userId: message.author.id,
                      userTag: message.author.tag,
                      userDisplayName: displayNameOf(message),
-                     requestText: stripBotMention(
-                        client,
-                        message.content,
-                        message.guild,
-                     ).trim(),
+                     requestText,
                      messageId: message.id,
                      replyMessageId: message.reference?.messageId,
                      now: new Date(),
                      attachments: imageRefs,
-                     ...(await resolveAuthority(message)),
+                     ...(await resolveAuthority(message, {
+                        fresh: isFlyerEdit,
+                     })),
                   });
 
                   verifyDelivery = turn.verifyDelivery;
@@ -230,6 +272,7 @@ export function registerHandlers(client: Client, deps: HandlerDeps): void {
                   log.info(
                      {
                         capability: capability.id,
+                        trigger,
                         channelId: message.channelId,
                         messageId: message.id,
                         replyMessageId: message.reference?.messageId ?? null,
@@ -336,7 +379,21 @@ export function registerHandlers(client: Client, deps: HandlerDeps): void {
          if (allowErrorReply(message.channelId, GENERIC_ERROR_REPLY))
             await message.reply(GENERIC_ERROR_REPLY).catch(() => {});
       }
+   };
+
+   client.on(Events.MessageCreate, (message) =>
+      handleMessage(message, "create"),
+   );
+   client.on(Events.MessageUpdate, (before, message) => {
+      if (!pendingFlyerEdits.has(message.id)) return;
+      if (Date.now() - message.createdTimestamp > FLYER_EDIT_WINDOW_MS) {
+         pendingFlyerEdits.delete(message.id);
+         return;
+      }
+      if (message.partial || before.content === message.content) return;
+      return handleMessage(message, "flyer_edit");
    });
+   client.on(Events.ShardReady, () => pendingFlyerEdits.clear());
 }
 
 /**
@@ -462,12 +519,15 @@ export async function gatherTurnContext(
  * cache the Guilds intent already fills. A member we cannot resolve leaves
  * `memberRoles` undefined, which every gate reads as "not a mod" (fail closed).
  */
-async function resolveAuthority(message: Message): Promise<TurnAuthority> {
+async function resolveAuthority(
+   message: Message,
+   { fresh }: { fresh: boolean },
+): Promise<TurnAuthority> {
    if (!message.inGuild()) return {};
-   let member = message.member;
+   let member = fresh ? null : message.member;
    if (!member) {
       member = await message.guild.members
-         .fetch(message.author.id)
+         .fetch({ user: message.author.id, force: fresh })
          .catch((err) => {
             log.warn(
                { err, user: message.author.id },

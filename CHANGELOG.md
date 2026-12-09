@@ -14,6 +14,10 @@ Versionado semántico (`MAYOR.MENOR.PARCHE`):
 
 ---
 
+## 2.21.1 — 2026-12-09
+
+- **No hace falta volver a subir el cartel.** Si se te olvidó mencionar a ChopperBot en el canal del calendario, edita el mensaje original dentro de los primeros 10 minutos y menciona al bot directamente. ChopperBot leerá el cartel y responderá una sola vez.
+
 ## 2.21.0 — 2026-12-08
 
 - **ChopperBot sigue respondiendo si se acaba la cuota de la suscripción.** Cambia temporalmente al servicio alternativo y vuelve a la suscripción cuando se renueva la cuota.
