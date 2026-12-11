@@ -4,6 +4,7 @@ import { config, directDeepSeekBackend, textBackend } from "../config.js";
 import { log } from "../log.js";
 import { Semaphore } from "./gate.js";
 import { goQuotaFallback } from "./go-quota.js";
+import { boundedRetryFetch } from "./retry-after.js";
 import { isContentFilterRejection, llmHealth } from "./health.js";
 import {
    WEB_SEARCH_INSTRUCTIONS,
@@ -55,6 +56,7 @@ const client = textBackend.apiKey
    ? new OpenAI({
         apiKey: textBackend.apiKey,
         baseURL: textBackend.baseUrl,
+        fetch: boundedRetryFetch,
      })
    : null;
 const fallbackClient =
@@ -62,6 +64,7 @@ const fallbackClient =
       ? new OpenAI({
            apiKey: directDeepSeekBackend.apiKey,
            baseURL: directDeepSeekBackend.baseUrl,
+           fetch: boundedRetryFetch,
         })
       : null;
 

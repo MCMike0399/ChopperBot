@@ -218,6 +218,14 @@ bot process and cleared on restart, which also forces a recheck if the plan
 was replenished early. No Discord tools are replayed. Only the rejected model
 request is reissued with the current history and tool results.
 
+A real Go quota 429 carries `retry-after` set to the window reset, often
+hours away, and the OpenAI SDK obeys `retry-after` with no upper bound. Both
+chat clients therefore use `boundedRetryFetch` (`src/llm/retry-after.ts`):
+a 429 asking for more than 10 s is marked `x-should-retry: false`, so it
+reaches the fallback (or the caller) immediately. Shorter throttles keep the
+SDK's normal retries. Without this, the 2026-12-11 quota exhaustion froze a
+general_chat turn inside the SDK for about 3 hours.
+
 `llm.go_quota.paid_fallback` records the windows and the retry time, and
 `llm.go_quota.recovered` records the return. `agent_turn` reports the provider
 of the last completion. The admin health report exposes the route for new
@@ -254,7 +262,7 @@ npx vitest run src/llm src/__tests__/config.test.ts \
 
 | File                                                                                                                   | Covers                                                                                                                         |
 | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `src/llm/__tests__/hybrid.test.ts`                                                                                     | credential separation, quota fallback and recovery, concurrency, tool-result continuity                                        |
+| `src/llm/__tests__/hybrid.test.ts`                                                                                     | credential separation, quota fallback and recovery, real-shaped long `retry-after`, concurrency, tool-result continuity        |
 | `src/llm/__tests__/client.test.ts`                                                                                     | the agent loop, tool round-trips, the per-turn cache, and images riding the same call as the tools                             |
 | `src/llm/__tests__/effort-tier.test.ts`                                                                                | every tier → request shape, the legacy `medium` alias, the default, retry and forcing-pass behaviour                           |
 | `src/llm/__tests__/contract.test.ts`                                                                                   | the exact wire JSON, including the image data URL, `response_format` only when asked, and the sampling params we must NOT send |

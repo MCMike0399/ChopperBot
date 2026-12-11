@@ -344,3 +344,46 @@ test("cancellation during quota confirmation never pays for the abandoned turn",
    expect(endpointLog.map(({ url }) => url)).toEqual([chatURL, usageURL]);
    expect(llmHealth.snapshot().consecutive_failures).toBe(0);
 });
+
+// Go's real quota denial (observed 2026-12-11): retry-after set to the window
+// reset, hours away, and no x-should-retry header. Before the fix the SDK slept
+// for the whole retry-after inside the request and the turn froze.
+function goQuotaDenied(retryAfterSeconds: string) {
+   return Response.json(
+      {
+         type: "error",
+         error: {
+            type: "GoUsageLimitError",
+            message: "OpenCode Go usage limit reached (5-hour)",
+         },
+      },
+      { status: 429, headers: { "retry-after": retryAfterSeconds } },
+   );
+}
+
+test("a real-shaped Go quota denial reaches paid DeepSeek without waiting for the reset", async () => {
+   mockFetch((request) => {
+      if (request.url === chatURL) return goQuotaDenied("11083");
+      if (request.url === usageURL)
+         return goUsage({ rolling: "2099-01-01T00:00:00Z" });
+      return completion("DeepSeek");
+   });
+   const { ask, input } = await chatTurn();
+   await expect(ask(input)).resolves.toBe("DeepSeek");
+   expect(endpointLog.map(({ url }) => url)).toEqual([
+      chatURL,
+      usageURL,
+      directURL,
+   ]);
+}, 2_000);
+
+test("a short Go throttle is still retried on Go without a usage read", async () => {
+   let denials = 0;
+   mockFetch((request) => {
+      expect(request.url).toBe(chatURL);
+      return denials++ === 0 ? goQuotaDenied("0") : completion("Go");
+   });
+   const { ask, input } = await chatTurn();
+   await expect(ask(input)).resolves.toBe("Go");
+   expect(endpointLog.map(({ url }) => url)).toEqual([chatURL, chatURL]);
+});

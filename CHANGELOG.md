@@ -14,6 +14,10 @@ Versionado semántico (`MAYOR.MENOR.PARCHE`):
 
 ---
 
+## 2.21.2 — 2026-12-11
+
+- **ChopperBot ya no se queda congelado cuando se acaba la cuota.** Antes se quedaba esperando horas a que se renovara la suscripción y no respondía. Ahora cambia al servicio alternativo de inmediato y responde normalmente.
+
 ## 2.21.1 — 2026-12-09
 
 - **No hace falta volver a subir el cartel.** Si se te olvidó mencionar a ChopperBot en el canal del calendario, edita el mensaje original dentro de los primeros 10 minutos y menciona al bot directamente. ChopperBot leerá el cartel y responderá una sola vez.
