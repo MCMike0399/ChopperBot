@@ -14,6 +14,10 @@ Versionado semántico (`MAYOR.MENOR.PARCHE`):
 
 ---
 
+## 2.21.3 — 2026-12-25
+
+- **ChopperBot vuelve a usar DeepSeek directamente.** Las respuestas, la lectura de imágenes y las búsquedas en internet ya no dependen de la cuota de OpenCode.
+
 ## 2.21.2 — 2026-12-11
 
 - **ChopperBot ya no se queda congelado cuando se acaba la cuota.** Antes se quedaba esperando horas a que se renovara la suscripción y no respondía. Ahora cambia al servicio alternativo de inmediato y responde normalmente.

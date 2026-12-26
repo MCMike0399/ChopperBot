@@ -2,14 +2,14 @@
 
 > Topic doc — part of the [CLAUDE.md](../CLAUDE.md) router. Read it BEFORE working in this area, and keep it current in the same change as any behavior change (doc protocol ①/② in the index).
 
-**One model, one loop.** Every model turn runs on **DeepSeek V4.1 Flash** through the OpenAI-compatible chat-completions API. The same request can carry text, images and tools. Direct DeepSeek (`deepseek-flash`) is the default for new installations. OpenCode Go (`deepseek-v4.1-flash`) can serve the same turns using its subscription allowance. One primary chat provider is chosen at boot. Go can use direct DeepSeek temporarily when its subscription allowance is confirmed exhausted.
+**One backend, one model, one loop (v4.1 migration, 2026-09-14).** Every turn — Discord chat, the calendar/config tool-calling, event-intake proposals, the IG classifier, and anything carrying an **image** — runs on **DeepSeek V4.1 Flash** (`deepseek-flash`) through the OpenAI-compatible chat-completions API (the `openai` SDK) against `https://api.deepseek.com/v1`. `ask()` has no routing branch left: it normalises the effort tier, sends the turn, and recovers from a provider moderation refusal.
 
 This replaced **two** backends in one change, and the reasons they are gone are load-bearing:
 
 - **Amazon Bedrock / Amazon Nova Lite — deleted.** Nova was the images-only vision path, because no text brain could see. V4.1 Flash (released 2026-09-10) is natively multimodal, so the two-stage _"Nova transcribes, the text brain acts"_ split and the whole Bedrock Converse agent loop were removed. `@aws-sdk/client-bedrock-runtime` is gone from `package.json`.
 - **Moonshot Kimi — deleted.** It was the alternate text brain in the `LLM_TEXT_BACKEND` selector; with Nova gone the selector selected nothing meaningful.
 
-**Read the [live evidence](#evidence-the-live-probes) before changing the model or wire contract.** Every fact in this doc that sounds like a warning is there because a previous decision was made on a measurement.
+**Do not reintroduce a provider slot or a vision model without re-reading the [§Evidence](#evidence-the-live-probes) section below.** Every fact in this doc that sounds like a warning is there because a previous decision was made on a measurement.
 
 ## Shared web search (v2.13.0, 2026-10-25)
 
@@ -23,11 +23,11 @@ write permissions and delivery rechecks remain in the capability handlers.
 Background classifiers, automatic proposals/announcements, minutas writing and
 workshop compaction do not opt in; JSON-output calls never receive search.
 
-`web_search {query,count?}` calls `POST https://api.deepseek.com/v1/tools/search`
-with the DeepSeek key, independent of the chat provider. This key also
-authenticates completions during paid fallback. Search remains separately billed
-by DeepSeek. The public query is the only text sent to search, with
-no automatic history, `ori_question`, localization or files.
+`web_search {query,count?}` calls the raw
+`POST https://api.deepseek.com/v1/tools/search` with the existing resolved DeepSeek
+key, independently of the configured chat base URL. No new credential, model or
+Responses API migration is required. The public query is the only text sent in
+the search request: no automatic history, `ori_question`, localization or files.
 The model is instructed to exclude private/personal information from its query;
 this is a prompt rule, not a semantic data-loss-prevention guarantee.
 
@@ -153,7 +153,7 @@ A capability declares its tier via `CapabilityTurnBundle.effort` (`src/capabilit
 `isContentFilterRejection()` (`src/llm/health.ts`) recognises the provider's own risk/moderation filter refusing **one prompt** — a `400`/`403`/`451` whose message matches the known moderation phrases. Two shapes reach the ladder:
 
 1. The 400-shaped refusal (original incident: 2026-08-06, a member asked what the server should do about people who support China).
-2. **`finish_reason: 'content_filter'` with HTTP 200** — DeepSeek omits the content instead of erroring. `askFlash()` throws it through the same path; without that it would look like an ordinary empty response and burn the empty-retries instead.
+2. **`finish_reason: 'content_filter'` with HTTP 200** — DeepSeek omits the content instead of erroring. `askDeepSeek()` throws it through the same path; without that it would look like an ordinary empty response and burn the empty-retries instead.
 
 The ladder is now **retry once → the Spanish `CONTENT_FILTER_FALLBACK`**. The old second leg (fail over to Amazon Nova) is deleted with the Bedrock backend. **The hard constraint is unchanged: never retry after a tool has run.** Both legs restart the agent loop from scratch, so a rejection arriving after `calendar_create_event` executed would create the event twice. `ContentFilterRejection` carries `toolCallsExecuted` (read at throw time) and a non-zero count skips straight to the Spanish message (`llm.content_filter.no_retry_after_tools`).
 
@@ -200,57 +200,25 @@ What they established:
 - **`strict` tool mode** exists (`base_url=.../beta`, `strict: true` per function, all properties required + `additionalProperties: false`). **Not adopted**: it is beta, requires the beta base URL, and would reject the existing tool schemas. Revisit only with the schemas rewritten and measured.
 - **The Responses API is deliberately NOT used.** ChopperBot rebuilds its window from Discord every turn (`buildHistory`), so the server-side conversation state that would justify it does not exist.
 
-## OpenCode Go quota fallback
+## Direct DeepSeek access (v2.21.3)
 
-Enable `OPENCODE_GO_QUOTA_FALLBACK=true` to authorize billed direct DeepSeek
-inference when Go refuses a completion with HTTP 429 and its
-[usage endpoint](https://opencode.ai/docs/console/go/#usage) confirms a blocked
-rolling, weekly or monthly allowance. Go keeps serving requests as long as
-it accepts them, including if its own Console Extra Usage is enabled. An
-ordinary throttle, unavailable usage endpoint, auth error, or content filter
-does not start a paid fallback.
+Chat, vision and web search share one DeepSeek key. Remove `LLM_CHAT_PROVIDER`,
+`OPENCODE_GO_API_KEY` and `OPENCODE_GO_QUOTA_FALLBACK` from older installations.
+These settings are ignored. All inference is billed directly to DeepSeek.
+A chat HTTP 429 requesting more than ten seconds of delay surfaces immediately
+so the SDK does not hold a concurrency slot through a long wait.
 
-During a confirmed limit the bot skips Go until the **latest reset of the
-blocked windows**. If a blocked meter has no usable future date, it rechecks
-that window after one minute. The first model request due after the hold
-tries Go. A successful Go response clears the hold. State is shared in the
-bot process and cleared on restart, which also forces a recheck if the plan
-was replenished early. No Discord tools are replayed. Only the rejected model
-request is reissued with the current history and tool results.
-
-A real Go quota 429 carries `retry-after` set to the window reset, often
-hours away, and the OpenAI SDK obeys `retry-after` with no upper bound. Both
-chat clients therefore use `boundedRetryFetch` (`src/llm/retry-after.ts`):
-a 429 asking for more than 10 s is marked `x-should-retry: false`, so it
-reaches the fallback (or the caller) immediately. Shorter throttles keep the
-SDK's normal retries. Without this, the 2026-12-11 quota exhaustion froze a
-general_chat turn inside the SDK for about 3 hours.
-
-`llm.go_quota.paid_fallback` records the windows and the retry time, and
-`llm.go_quota.recovered` records the return. `agent_turn` reports the provider
-of the last completion. The admin health report exposes the route for new
-model requests and the quota state. Web search continues as before.
-
-Proof (2026-12-08): simulated quota windows, concurrent 429s, and a refusal
-after a write tool ran confirmed a single tool execution and preserved the
-result. The Pi candidate with a synthetic 429 and quota reset completed a
-real direct DeepSeek reply and then a real Go reply without touching the
-production subscription settings.
+`src/llm/__tests__/deepseek.test.ts` checks the chat → search → chat requests
+with stale settings and the long-delay 429 case. On 2026-12-25 the Pi build
+completed all three requests at `api.deepseek.com` with HTTP 200. Verify
+`llm.chat_configured` at startup and `agent_turn` on completed turns.
 
 ## Env & config
 
-- `DEEPSEEK_API_KEY` (legacy `DEEP_SEEK_API_KEY`) is required for search in both modes and also authenticates direct chat.
-- `LLM_CHAT_PROVIDER=opencode-go` requires a distinct `OPENCODE_GO_API_KEY`. Chat uses the fixed Go base URL `https://opencode.ai/inference/go/openai/v1` and model `deepseek-v4.1-flash`. `DEEPSEEK_BASE_URL` and `DEEPSEEK_MODEL_ID` apply only to direct DeepSeek chat, including paid fallback from Go.
-- Go requests identify as ChopperBot. Interactive requests send a hashed, namespaced conversation ID in `x-opencode-session`. Background calls use a fresh ID for each `ask()`. Tool steps, retries and the forcing pass reuse that ID. See [OpenCode Go](https://opencode.ai/docs/console/go/) for usage limits and the Console's separate Extra Usage setting.
-- Both routes share `DEEPSEEK_MAX_OUTPUT_TOKENS` (32768), `DEEPSEEK_MAX_CONCURRENT` (3), `MAX_TOOL_ITERATIONS` (10), and `MAX_CONCURRENT_TURNS` (3) by default.
-- `llm.chat_configured`, `agent_turn`, `health`, and `bot_info` report the resolved provider and model. Set `OPENCODE_GO_QUOTA_FALLBACK=false` and restart to keep Go without paid fallback, or select `LLM_CHAT_PROVIDER=deepseek` for direct chat. Search settings stay the same.
-- **Removed and inert:** `LLM_TEXT_BACKEND`, `KIMI_*`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`, `BEDROCK_MODEL_ID`, `BEDROCK_MODEL_LOW`, `MAX_OUTPUT_TOKENS`.
-
-**Go proof (2026-12-08):** All five live vision smoke cases passed with Go
-selected. Built client code made a live max-effort Go → DeepSeek Search → Go
-turn and cited the NASA URL returned by search. The probe asserted host-bound
-credentials and a stable session ID. Both Go responses reported zero cost.
-The quota tests also confirm that an unverified throttle does not switch to direct inference.
+- **Required at boot:** `DEEPSEEK_API_KEY` (or the legacy spelling `DEEP_SEEK_API_KEY`, which is what the Pi's `.env` carries). There is no fallback backend, so a missing key is a hard boot failure (`superRefine` in `src/config.ts`).
+- `DEEPSEEK_BASE_URL` (default `https://api.deepseek.com/v1`), `DEEPSEEK_MODEL_ID` (default `deepseek-flash`), `DEEPSEEK_MAX_OUTPUT_TOKENS` (default `32768`), `DEEPSEEK_MAX_CONCURRENT` (default `3`), `MAX_TOOL_ITERATIONS` (default `10`), `MAX_CONCURRENT_TURNS` (default `3`).
+- **Removed and now inert:** `LLM_TEXT_BACKEND`, `KIMI_*`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`, `BEDROCK_MODEL_ID`, `BEDROCK_MODEL_LOW`, `MAX_OUTPUT_TOKENS`. Zod strips unknown keys, so a stale `.env` line cannot crash boot — `src/__tests__/config.test.ts` pins that. Clean them out anyway.
+- The resolved backend is the single `textBackend` object (`{provider, apiKey, baseUrl, modelId, supportsThinkingSwitch, maxOutputTokens, maxConcurrent}`); `client.ts` reads only that, which is the seam a future provider would use. `textBrainDisplayName()` returns `"DeepSeek V4.1 Flash"` and is interpolated into community-facing prompts — `health`/`bot_info` report `textBackend`, never a hardcoded name. That mistake has shipped twice (the console named `BEDROCK_MODEL_ID` after the Kimi repoint, then hardcoded Kimi after the DeepSeek cutover), so the console tests assert the payload contains neither `anthropic.claude` nor `nova`.
 
 ## Verify
 
@@ -262,7 +230,6 @@ npx vitest run src/llm src/__tests__/config.test.ts \
 
 | File                                                                                                                   | Covers                                                                                                                         |
 | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `src/llm/__tests__/hybrid.test.ts`                                                                                     | credential separation, quota fallback and recovery, real-shaped long `retry-after`, concurrency, tool-result continuity        |
 | `src/llm/__tests__/client.test.ts`                                                                                     | the agent loop, tool round-trips, the per-turn cache, and images riding the same call as the tools                             |
 | `src/llm/__tests__/effort-tier.test.ts`                                                                                | every tier → request shape, the legacy `medium` alias, the default, retry and forcing-pass behaviour                           |
 | `src/llm/__tests__/contract.test.ts`                                                                                   | the exact wire JSON, including the image data URL, `response_format` only when asked, and the sampling params we must NOT send |

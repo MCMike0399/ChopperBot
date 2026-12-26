@@ -2,8 +2,7 @@ import { statSync } from "node:fs";
 import type Database from "better-sqlite3";
 import type { Client, Guild, GuildBasedChannel } from "discord.js";
 import { ChannelType, PermissionsBitField } from "discord.js";
-import { config, textBrainDisplayName } from "../../config.js";
-import { llmRoutingSnapshot } from "../../llm/go-quota.js";
+import { config, textBackend, textBrainDisplayName } from "../../config.js";
 import { log } from "../../log.js";
 import type {
    ToolHandlerResult,
@@ -482,19 +481,24 @@ export class ConfigurationToolSource implements ToolSource {
          dbSizeBytes = null;
       }
       const uptimeMs = Date.now() - this.deps.startedAtMs;
-      const route = llmRoutingSnapshot();
       return {
          status: "success",
          payload: {
             uptime_ms: uptimeMs,
             uptime_human: humanDuration(uptimeMs),
             node_version: process.version,
-            text_backend: route.provider,
-            text_model: route.modelId,
+            // ONE backend since the v4.1 migration (2026-09-14): DeepSeek V4.1
+            // Flash serves text AND images, so there is no separate vision model
+            // to report and no AWS region. The console has twice told operators a
+            // model the bot never called (BEDROCK_MODEL_ID after the Kimi
+            // repoint, then a hardcoded Kimi after the DeepSeek cutover), so it
+            // reports `textBackend` — the object the client actually reads — and
+            // nothing else.
+            text_backend: textBackend.provider,
+            text_model: textBackend.modelId,
             text_model_name: textBrainDisplayName(),
-            vision_model: route.modelId,
-            max_output_tokens: route.maxOutputTokens,
-            go_quota: route.quota,
+            vision_model: textBackend.modelId,
+            max_output_tokens: textBackend.maxOutputTokens,
             data_dir: config.CHOPPERBOT_DATA_DIR,
             db_path: this.deps.dbPath,
             db_size_bytes: dbSizeBytes,

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { deepSeekApiKey } from "../config.js";
+import { textBackend } from "../config.js";
 import { log } from "../log.js";
 import {
    composeToolSources,
@@ -130,7 +130,7 @@ export class WebSearchSource implements ToolSource {
          fetch: typeof fetch;
          admit: () => boolean;
       } = {
-         apiKey: deepSeekApiKey,
+         apiKey: textBackend.apiKey,
          fetch: globalThis.fetch,
          admit: admitSearch,
       },

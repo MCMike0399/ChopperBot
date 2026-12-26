@@ -1,10 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
+import { boundedRetryFetch } from "./retry-after.js";
 import OpenAI from "openai";
-import { config, directDeepSeekBackend, textBackend } from "../config.js";
+import { config, textBackend } from "../config.js";
 import { log } from "../log.js";
 import { Semaphore } from "./gate.js";
-import { goQuotaFallback } from "./go-quota.js";
-import { boundedRetryFetch } from "./retry-after.js";
 import { isContentFilterRejection, llmHealth } from "./health.js";
 import {
    WEB_SEARCH_INSTRUCTIONS,
@@ -22,8 +20,8 @@ import {
 // ── One brain, one loop (v4.1 migration, 2026-09-14) ─────────────────────────
 // Every turn — Discord chat, calendar/config tool-calling, event-intake
 // proposals, the IG classifier, and anything carrying an image — runs on
-// **DeepSeek-V4.1-Flash** through the same OpenAI-compatible chat loop,
-// directly or through OpenCode Go. This model replaced BOTH older models:
+// **DeepSeek-V4.1-Flash** (`deepseek-flash`) through the OpenAI-compatible
+// chat-completions API. This replaced BOTH previous backends:
 //
 //   • Amazon Bedrock / Nova Lite — the old images-only vision path. V4.1 Flash
 //     is natively multimodal (released 2026-09-10), so the two-stage "Nova
@@ -59,14 +57,6 @@ const client = textBackend.apiKey
         fetch: boundedRetryFetch,
      })
    : null;
-const fallbackClient =
-   goQuotaFallback && directDeepSeekBackend.apiKey
-      ? new OpenAI({
-           apiKey: directDeepSeekBackend.apiKey,
-           baseURL: directDeepSeekBackend.baseUrl,
-           fetch: boundedRetryFetch,
-        })
-      : null;
 
 /**
  * Effort tier — a thinking mode on the one model, never a different model.
@@ -103,8 +93,6 @@ export type AskPhase = "thinking" | "tool";
 
 export interface AskInput {
    system: string;
-   /** Stable namespace and conversation ID for interactive Go requests. */
-   conversationKey?: string;
    /** Interactive turns only; background/JSON jobs never receive web tools. */
    webSearch?: boolean;
    /** Current trigger only, without ambient/history text. Explicit external
@@ -154,10 +142,9 @@ export class TurnAbortedError extends Error {
  * provider never sees more than DEEPSEEK_MAX_CONCURRENT requests in flight).
  * See gate.ts for the live failure this fixes.
  */
-const completionGate = new Semaphore(textBackend.maxConcurrent);
+const deepseekGate = new Semaphore(textBackend.maxConcurrent);
 
 interface AgentTrace {
-   route: Pick<typeof textBackend, "provider" | "modelId">;
    iterations: number;
    toolCalls: Array<{
       name: string;
@@ -180,7 +167,7 @@ async function observedCompletion<T>(call: () => Promise<T>): Promise<T> {
       llmHealth.reportSuccess();
       return result;
    } catch (err) {
-      if (!(err instanceof TurnAbortedError)) llmHealth.reportFailure(err);
+      llmHealth.reportFailure(err);
       throw err;
    }
 }
@@ -252,28 +239,11 @@ export async function ask(input: AskInput): Promise<string> {
       };
    }
    const effort = normalizeEffort(input.effort);
-   const requestOptions =
-      textBackend.provider === "opencode-go"
-         ? {
-              headers: {
-                 "User-Agent": "ChopperBot",
-                 "x-opencode-session": input.conversationKey
-                    ? createHash("sha256")
-                         .update(input.conversationKey)
-                         .digest("hex")
-                    : randomUUID(),
-              },
-           }
-         : undefined;
    try {
-      return await askFlash({ ...input, effort }, requestOptions);
+      return await askDeepSeek({ ...input, effort });
    } catch (err) {
       if (!(err instanceof ContentFilterRejection)) throw err;
-      return recoverFromContentFilter(
-         { ...input, effort },
-         err,
-         requestOptions,
-      );
+      return recoverFromContentFilter({ ...input, effort }, err);
    }
 }
 
@@ -306,7 +276,6 @@ const FORCING_NUDGE_RETRY =
 async function recoverFromContentFilter(
    input: AskInput,
    first: ContentFilterRejection,
-   requestOptions: ChatRequestOptions,
 ): Promise<string> {
    // The retry restarts the agent loop from scratch. That is only safe before
    // any tool has run: retrying after e.g. calendar_create_event would create
@@ -322,7 +291,7 @@ async function recoverFromContentFilter(
 
    log.warn({ err: first.message }, "llm.content_filter.retrying");
    try {
-      return await askFlash(input, requestOptions);
+      return await askDeepSeek(input);
    } catch (err) {
       if (!(err instanceof ContentFilterRejection)) throw err;
       log.warn("llm.content_filter.retry_refused");
@@ -330,9 +299,7 @@ async function recoverFromContentFilter(
    }
 }
 
-type ChatRequestOptions = Parameters<
-   OpenAI["chat"]["completions"]["create"]
->[1];
+// ── DeepSeek (OpenAI-compatible chat completions) ────────────────────────────
 
 type ToolCall = {
    id: string;
@@ -383,28 +350,29 @@ type OpenAiContentPart =
  * bound cost. Image turns use the SAME loop — attachments are inlined as
  * `image_url` data URLs into the user turn as part of building the convo.
  */
-async function askFlash(
-   {
-      system,
-      webSearch,
-      webSearchRequestText,
-      stableSystem,
-      systemTail,
-      channelTranscript,
-      retryNoChoicesOnce = false,
-      responseFormat,
-      messages,
-      tools,
-      effort = "high",
-      onPhase,
-      shouldAbort,
-   }: AskInput,
-   requestOptions: ChatRequestOptions,
-): Promise<string> {
+async function askDeepSeek({
+   system,
+   webSearch,
+   webSearchRequestText,
+   stableSystem,
+   systemTail,
+   channelTranscript,
+   retryNoChoicesOnce = false,
+   responseFormat,
+   messages,
+   tools,
+   effort = "high",
+   onPhase,
+   shouldAbort,
+}: AskInput): Promise<string> {
    if (!client) {
-      throw new Error("No API key is set for the selected LLM chat provider");
+      throw new Error(
+         "no DeepSeek API key is set — set DEEPSEEK_API_KEY (or DEEP_SEEK_API_KEY)",
+      );
    }
-   const activeClient = client;
+   // ONE model. Effort never buys a pricier one (V4-Pro measured identical to
+   // Flash on the tool battery while being ~48% slower and 3.1× the price).
+   const modelId = textBackend.modelId;
    const tier = normalizeEffort(effort);
    let thinking = buildThinkingParam(tier);
    const convo: ChatMessage[] = [
@@ -429,7 +397,6 @@ async function askFlash(
    ];
 
    const trace: AgentTrace = {
-      route: textBackend,
       iterations: 0,
       toolCalls: [],
       inputTokens: 0,
@@ -438,30 +405,6 @@ async function askFlash(
       promptCacheHitTokens: 0,
       promptCacheMissTokens: 0,
    };
-   const complete = (
-      params: Omit<OpenAI.ChatCompletionCreateParamsNonStreaming, "model">,
-   ) =>
-      completionGate.run(() => {
-         const primary = () => {
-            trace.route = textBackend;
-            return activeClient.chat.completions.create(
-               { ...params, model: textBackend.modelId },
-               requestOptions,
-            );
-         };
-         const direct = fallbackClient;
-         if (!goQuotaFallback || !direct) return primary();
-         // Reissue only the denied completion, with its current tool results.
-         // Restarting the turn here could repeat a calendar or moderation action.
-         return goQuotaFallback.complete(primary, () => {
-            if (shouldAbort?.()) throw abortTurn(trace);
-            trace.route = directDeepSeekBackend;
-            return direct.chat.completions.create({
-               ...params,
-               model: directDeepSeekBackend.modelId,
-            });
-         });
-      });
    let finalText = "";
    let lastFinishReason: string | undefined;
    // Thinking mode can spend every output token on reasoning_content and return
@@ -489,7 +432,7 @@ async function askFlash(
 
    for (let i = 0; i < config.MAX_TOOL_ITERATIONS; i++) {
       trace.iterations = i + 1;
-      if (shouldAbort?.()) throw abortTurn(trace);
+      if (shouldAbort?.()) throw abortTurn(trace, "deepseek");
 
       safePhase(onPhase, "thinking");
       // No `temperature` / `top_p` / penalties: thinking mode ignores temperature
@@ -499,29 +442,32 @@ async function askFlash(
       const requestCompletion = () =>
          observedTextCompletion(
             () =>
-               complete({
-                  messages: convo.slice() as never,
-                  tools:
-                     openAiTools.length > 0
-                        ? (openAiTools as never)
-                        : undefined,
-                  max_tokens: textBackend.maxOutputTokens,
-                  ...(responseFormat
-                     ? { response_format: { type: responseFormat } }
-                     : {}),
-                  // DeepSeek rejects named tool_choice with thinking on.
-                  // Only the initial query-generation call is non-thinking;
-                  // subsequent reasoning/actions retain the declared tier.
-                  ...(requireSearch && i === 0
-                     ? {
-                          thinking: { type: "disabled" },
-                          tool_choice: {
-                             type: "function",
-                             function: { name: "web_search" },
-                          },
-                       }
-                     : thinking),
-               } as never),
+               deepseekGate.run(() =>
+                  client.chat.completions.create({
+                     model: modelId,
+                     messages: convo.slice() as never,
+                     tools:
+                        openAiTools.length > 0
+                           ? (openAiTools as never)
+                           : undefined,
+                     max_tokens: textBackend.maxOutputTokens,
+                     ...(responseFormat
+                        ? { response_format: { type: responseFormat } }
+                        : {}),
+                     // DeepSeek rejects named tool_choice with thinking on.
+                     // Only the initial query-generation call is non-thinking;
+                     // subsequent reasoning/actions retain the declared tier.
+                     ...(requireSearch && i === 0
+                        ? {
+                             thinking: { type: "disabled" },
+                             tool_choice: {
+                                type: "function",
+                                function: { name: "web_search" },
+                             },
+                          }
+                        : thinking),
+                  } as never),
+               ),
             trace,
          );
       let response = await requestCompletion();
@@ -536,7 +482,7 @@ async function askFlash(
          log.warn("DeepSeek returned no choices");
          noChoicesRetried = true;
          log.info({ attempt: 1 }, "llm.no_choices_retry");
-         if (shouldAbort?.()) throw abortTurn(trace);
+         if (shouldAbort?.()) throw abortTurn(trace, "deepseek");
          response = await requestCompletion();
          accumulateUsage(trace, response.usage);
       }
@@ -630,7 +576,7 @@ async function askFlash(
       // Run every tool_call, then append one role:'tool' message per result
       // (OpenAI's contract: one message per tool result).
       for (const tc of toolCalls) {
-         if (shouldAbort?.()) throw abortTurn(trace);
+         if (shouldAbort?.()) throw abortTurn(trace, "deepseek");
          const name = tc.function?.name;
          const rawArgs = tc.function?.arguments ?? "{}";
          if (!tc.id || !name) {
@@ -726,13 +672,16 @@ async function askFlash(
          safePhase(onPhase, "thinking");
          try {
             const forced = await observedCompletion(() =>
-               complete({
-                  messages: convo.slice() as never,
-                  max_tokens: textBackend.maxOutputTokens,
-                  // Same mode as the main loop: the forcing pass must not silently
-                  // change the model's behavior relative to the turn it's rescuing.
-                  ...thinking,
-               } as never),
+               deepseekGate.run(() =>
+                  client.chat.completions.create({
+                     model: modelId,
+                     messages: convo.slice() as never,
+                     max_tokens: textBackend.maxOutputTokens,
+                     // Same mode as the main loop: the forcing pass must not silently
+                     // change the model's behavior relative to the turn it's rescuing.
+                     ...thinking,
+                  } as never),
+               ),
             );
             accumulateUsage(trace, forced.usage);
             lastFinishReason =
@@ -757,11 +706,7 @@ async function askFlash(
                });
             }
          } catch (err) {
-            if (
-               err instanceof ContentFilterRejection ||
-               err instanceof TurnAbortedError
-            )
-               throw err;
+            if (err instanceof ContentFilterRejection) throw err;
             log.error({ err }, "Forcing pass failed");
             break;
          }
@@ -778,9 +723,9 @@ async function askFlash(
 
    log.info(
       {
-         backend: trace.route.provider,
+         backend: textBackend.provider,
          effort: tier,
-         model: trace.route.modelId,
+         model: modelId,
          iterations: trace.iterations,
          toolCalls: trace.toolCalls.length,
          tools: trace.toolCalls.map((t) => t.name),
@@ -885,10 +830,10 @@ function buildOpenAiTools(specs: ToolSpec[]): unknown[] {
 
 /** Log + build the abort error (the turn's partial work is already durable —
  * tools either ran fully or not at all; nothing is half-applied). */
-function abortTurn(trace: AgentTrace): TurnAbortedError {
+function abortTurn(trace: AgentTrace, backend: string): TurnAbortedError {
    log.info(
       {
-         backend: trace.route.provider,
+         backend,
          iterations: trace.iterations,
          toolCalls: trace.toolCalls.length,
       },

@@ -1,16 +1,5 @@
-/**
- * The OpenAI SDK sleeps for whatever `retry-after` a 429 carries, with no
- * upper bound, before retrying inside `chat.completions.create`. OpenCode Go
- * answers an exhausted usage window with `retry-after` set to the window reset,
- * which can be hours away. The 2026-12-11 incident: a general_chat turn slept
- * inside the SDK for about 3 hours, held an LLM gate slot and never reached the
- * quota fallback.
- *
- * This fetch wrapper leaves short throttles to the SDK's normal retries. A
- * longer requested wait is marked `x-should-retry: false`, the SDK's own
- * server-directed opt-out, so the 429 reaches the caller (and the Go quota
- * fallback) immediately.
- */
+// A long SDK retry holds a shared inference slot and blocks queued turns.
+// Keep short retries but surface longer throttles immediately.
 export const MAX_SDK_RETRY_AFTER_MS = 10_000;
 
 export function retryAfterMs(headers: Headers, now = Date.now()) {
